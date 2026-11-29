@@ -25,6 +25,7 @@ var _paused := false
 var _rules: Dictionary
 
 func _ready() -> void:
+	get_viewport().msaa_3d = Viewport.MSAA_4X
 	PhaseManager.start_new_game()
 	PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
 	room = ROOM.instantiate()
@@ -81,7 +82,7 @@ func _make_player() -> void:
 	player.add_child(collision)
 	player_model = PERSON.new()
 	player.add_child(player_model)
-	player_model.setup(Color("315b58"), true)
+	player_model.setup(Color("427b73"), true)
 	mug = _make_mug()
 	mug.position = Vector3(0, -0.46, -0.10)
 	player_model.arms[1].add_child(mug)
@@ -140,10 +141,14 @@ func _make_hud() -> void:
 	panel.offset_left = 16
 	panel.offset_top = 16
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.12, 0.08, 0.05, 0.84)
-	style.border_color = Color("aa8050")
+	style.bg_color = Color(0.18, 0.22, 0.21, 0.94)
+	style.border_color = Color("b9a587")
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(8)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 6
+	style.content_margin_bottom = 6
 	panel.add_theme_stylebox_override("panel", style)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -155,7 +160,7 @@ func _make_hud() -> void:
 	var title := Label.new()
 	title.text = "ТРАКТИР  /  ПИВО"
 	title.add_theme_font_size_override("font_size", 17)
-	title.add_theme_color_override("font_color", Color("e3bc7b"))
+	title.add_theme_color_override("font_color", Color("f3d5a2"))
 	box.add_child(title)
 	hud = Label.new()
 	hud.add_theme_font_size_override("font_size", 15)
