@@ -1,59 +1,61 @@
-# Р’Р»Р°РґРµР»СЊС†С‹ РїРѕ С‚Р°Р±Р»РёС†Рµ docs/TEAM.md В§2.
-# Р—РђРњР•РќРРўР¬ @NICK_A / @NICK_B РЅР° СЂРµР°Р»СЊРЅС‹Рµ GitHub-РёРјРµРЅР° (РїРѕ РѕРґРЅРѕРјСѓ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєСѓ).
-# Р’ CODEOWNERS РїРѕР·РґРЅРµРµ СЃРѕРІРїР°РґРµРЅРёРµ РІР°Р¶РЅРµРµ СЂР°РЅРЅРµРіРѕ вЂ” С‡Р°СЃС‚С‹Рµ РїСѓС‚Рё РёРґСѓС‚ РїРѕСЃР»Рµ РѕР±С‰РёС….
+# Code owners per the table in docs/TEAM.md (section 2).
+# Both developer slots currently point at @PrompTears.
+# TODO: replace dev-b owner with real GitHub nick when second developer joins
+#       (lines marked "# dev-b below").
+# In CODEOWNERS a later (more specific) match overrides an earlier one.
 
-# РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (РІ С‚.С‡. docs/GAME_BRIEF.md вЂ” РїСЂР°РІС‹ С‚РѕР»СЊРєРѕ РїРѕ СЃРѕРІРјРµСЃС‚РЅРѕРјСѓ СЂРµС€РµРЅРёСЋ)
-* @NICK_A @NICK_B
+# Default (incl. docs/GAME_BRIEF.md — editable only by joint decision)
+* @PrompTears
 
-# A вЂ” В«РњРёСЂ Рё РґРµР№СЃС‚РІРёРµВ»
-/scenes/player/ @NICK_A
-/scenes/combat/ @NICK_A
-/scenes/expedition/ @NICK_A
-/scenes/net/ @NICK_A
-/scenes/dev/ @NICK_A
-/scripts/core/player/ @NICK_A
-/data/player/ @NICK_A
-/data/enemies/ @NICK_A
-/data/skills/ @NICK_A
+# Dev A — "World & Action" (dev-a below)
+/scenes/player/ @PrompTears
+/scenes/combat/ @PrompTears
+/scenes/expedition/ @PrompTears
+/scenes/net/ @PrompTears
+/scenes/dev/ @PrompTears
+/scripts/core/player/ @PrompTears
+/data/player/ @PrompTears
+/data/enemies/ @PrompTears
+/data/skills/ @PrompTears
 
-# B вЂ” В«Р—Р°РІРµРґРµРЅРёРµ Рё СЌРєРѕРЅРѕРјРёРєР°В»
-/scenes/venue/ @NICK_B
-/scenes/guest/ @NICK_B
-/scenes/raid/ @NICK_B
-/scenes/quok/ @NICK_B
-/scenes/ui/ @NICK_B
-/scripts/systems/ @NICK_B
-/data/quoks/ @NICK_B
-/data/traits/ @NICK_B
-/data/jobs/ @NICK_B
-/data/guests/ @NICK_B
-/data/recipes/ @NICK_B
-/data/upgrades/ @NICK_B
+# Dev B — "Venue & Economy" (dev-b below)
+/scenes/venue/ @PrompTears
+/scenes/guest/ @PrompTears
+/scenes/raid/ @PrompTears
+/scenes/quok/ @PrompTears
+/scenes/ui/ @PrompTears
+/scripts/systems/ @PrompTears
+/data/quoks/ @PrompTears
+/data/traits/ @PrompTears
+/data/jobs/ @PrompTears
+/data/guests/ @PrompTears
+/data/recipes/ @PrompTears
+/data/upgrades/ @PrompTears
 
-# РћР±С‰РµРµ, РІР»Р°РґРµР»РµС† B (A РїСЂРёРЅРѕСЃРёС‚ РјР°Р»РµРЅСЊРєРёРµ [SHARED]-РїСЂР°РІРєРё)
-/autoload/ @NICK_B
-/project.godot @NICK_B
-/data/balance.json @NICK_B
-/scripts/core/quok_data.gd @NICK_B
-/scripts/core/balance.gd @NICK_B
-/scenes/Main.tscn @NICK_B
-/scripts/core/main.gd @NICK_B
-/scenes/ui/DebugPanel.tscn @NICK_A @NICK_B
-/scenes/ui/debug_panel.gd @NICK_A @NICK_B
-/AGENTS.md @NICK_B
-/README.md @NICK_B
-/docs/CONTRACTS.md @NICK_B
-/.gitignore @NICK_B
-/.gitattributes @NICK_B
-/.editorconfig @NICK_B
-/icon.svg @NICK_B
-/.github/ @NICK_B
+# Shared, owner B — dev-b below (dev A brings small [SHARED] edits only)
+/autoload/ @PrompTears
+/project.godot @PrompTears
+/data/balance.json @PrompTears
+/scripts/core/quok_data.gd @PrompTears
+/scripts/core/balance.gd @PrompTears
+/scripts/core/main.gd @PrompTears
+/scenes/Main.tscn @PrompTears
+/scenes/ui/DebugPanel.tscn @PrompTears
+/scenes/ui/debug_panel.gd @PrompTears
+/AGENTS.md @PrompTears
+/README.md @PrompTears
+/docs/CONTRACTS.md @PrompTears
+/.gitignore @PrompTears
+/.gitattributes @PrompTears
+/.editorconfig @PrompTears
+/icon.svg @PrompTears
+/.github/ @PrompTears
 
-# РћР±Р° (DECISIONS.md вЂ” С‚РѕР»СЊРєРѕ РґРѕРїРёСЃС‹РІР°С‚СЊ; scripts/tests вЂ” РєР°Р¶РґС‹Р№ СЃРІРѕРё С„Р°Р№Р»С‹)
-/docs/DECISIONS.md @NICK_A @NICK_B
-/docs/TEAM.md @NICK_A @NICK_B
-/docs/tasks/ @NICK_A @NICK_B
-/scripts/tests/ @NICK_A @NICK_B
+# Both (DECISIONS.md is append-only; in scripts/tests/ each dev owns their files)
+/docs/DECISIONS.md @PrompTears
+/docs/TEAM.md @PrompTears
+/docs/tasks/ @PrompTears
+/scripts/tests/ @PrompTears
 
-# РСЃРєР»СЋС‡РµРЅРёРµ РІРЅСѓС‚СЂРё B-РїР°РїРєРё: РїРѕРёРјРєР° (M3) РїСЂРёРЅР°РґР»РµР¶РёС‚ A (TEAM.md В§2)
-/scripts/systems/capture/ @NICK_A
+# Exception inside a B-owned folder: capture (M3) belongs to dev A (TEAM.md sec.2)
+/scripts/systems/capture/ @PrompTears
