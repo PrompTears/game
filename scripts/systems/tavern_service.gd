@@ -5,6 +5,8 @@ signal changed
 signal guest_departed(seat: int, guest_id: int)
 signal dish_thrown(seat: int, item_id: int)
 signal shift_reset
+signal furniture_changed
+signal queue_departed(guest_id: int)
 
 const CONFIG_PATH := "res://data/recipes/tavern_basic.json"
 var _rules: Dictionary
@@ -17,6 +19,10 @@ var _next_id := 0
 var _occupants: Array[int] = []
 var _pour_left := 0.0
 var _irritation: Dictionary = {}
+var _queue_wait: Dictionary = {}
+var _strength: Dictionary = {}
+var _broken_chairs: Dictionary = {}
+var _broken_tables: Dictionary = {}
 var _drinking: Array[bool] = []
 const ITEMS = preload("res://scripts/systems/tavern_items.gd")
 var items := ITEMS.new()
@@ -36,6 +42,10 @@ func _init(state: Node, table_count: int) -> void:
 
 func start() -> void:
 	_irritation.clear()
+	_queue_wait.clear()
+	_strength.clear()
+	_broken_chairs.clear()
+	_broken_tables.clear()
 	_drinking.fill(false)
 	_tables.fill(-1.0)
 	_queue.clear()
@@ -55,6 +65,10 @@ func start() -> void:
 
 func stop() -> void:
 	_irritation.clear()
+	_queue_wait.clear()
+	_strength.clear()
+	_broken_chairs.clear()
+	_broken_tables.clear()
 	_drinking.fill(false)
 	_running = false
 	_queue.clear()
@@ -74,13 +88,14 @@ func rules() -> Dictionary:
 
 func view() -> Dictionary:
 	return {"tables": _tables.duplicate(), "queue": _queue.duplicate(), "escort": _escort, "occupants": _occupants.duplicate(), "pour_left": _pour_left,
-		"irritation": _irritation.duplicate(), "drinking": _drinking.duplicate(), "items": items.snapshot(), "hand": items.hand(), "served": _served, "lost": _lost,
+		"irritation": _irritation.duplicate(), "queue_wait": _queue_wait.duplicate(), "strength": _strength.duplicate(), "broken_chairs": _broken_chairs.duplicate(), "broken_tables": _broken_tables.duplicate(), "drinking": _drinking.duplicate(), "items": items.snapshot(), "hand": items.hand(), "served": _served, "lost": _lost,
 		"running": _running}
 
 func _enqueue() -> void:
 	if _queue.size() < int(_rules.queue_capacity):
 		_queue.append(_next_id)
-		_irritation[_next_id] = 0.0
+		_queue_wait[_next_id] = 0.0
+		_strength[_next_id] = _next_id % 2 == 1
 		_next_id += 1
 
 func can_pick_guest() -> bool:
@@ -94,12 +109,14 @@ func pick_guest() -> bool:
 	return true
 
 func can_seat_guest(seat: int) -> bool:
-	return _running and _escort >= 0 and seat >= 0 and seat < _tables.size() and _tables[seat] == -1.0 and items.at("seat:%d" % seat) < 0
+	return _running and _escort >= 0 and seat >= 0 and seat < _tables.size() and not seat_broken(seat) and _tables[seat] == -1.0 and items.at("seat:%d" % seat) < 0
 
 func seat_guest(seat: int) -> bool:
 	if not can_seat_guest(seat):
 		return false
 	_occupants[seat] = _escort
+	_irritation[_escort] = 0.0
+	_queue_wait.erase(_escort)
 	_escort = -1
 	_tables[seat] = float(_rules.patience_seconds)
 	changed.emit()
@@ -107,9 +124,24 @@ func seat_guest(seat: int) -> bool:
 
 func _has_free_seat() -> bool:
 	for i in _tables.size():
-		if _tables[i] < 0.0 and items.at("seat:%d" % i) < 0:
+		if _tables[i] < 0.0 and not seat_broken(i) and items.at("seat:%d" % i) < 0:
 			return true
 	return false
+
+func seat_broken(seat: int) -> bool:
+	return _broken_chairs.has(seat) or _broken_tables.has(seat / 2)
+
+func can_repair(seat: int) -> bool:
+	return _running and seat >= 0 and seat < _tables.size() and seat_broken(seat) and _escort < 0 and items.hand() < 0 and _tables[seat] < 0 and items.at("seat:%d" % seat) < 0
+
+func repair(seat: int) -> bool:
+	if not can_repair(seat):
+		return false
+	_broken_chairs.erase(seat)
+	_broken_tables.erase(seat / 2)
+	furniture_changed.emit()
+	changed.emit()
+	return true
 
 func _hand_content() -> String:
 	return str(items.item(items.hand()).get("content", ""))
@@ -196,7 +228,7 @@ func can_seat_action(seat: int) -> bool:
 	var id := items.at("seat:%d" % seat)
 	if id >= 0:
 		return items.hand() < 0 and _tables[seat] < 0
-	return _tables[seat] > 0 and _hand_content() == "beer" and items.item(items.hand()).kind == "mug"
+	return can_repair(seat) or (_tables[seat] > 0 and _hand_content() == "beer" and items.item(items.hand()).kind == "mug")
 
 func seat_action(seat: int) -> bool:
 	if not can_seat_action(seat):
@@ -210,6 +242,8 @@ func seat_action(seat: int) -> bool:
 			return false
 		changed.emit()
 		return true
+	if can_repair(seat):
+		return repair(seat)
 	items.place(location)
 	_drinking[seat] = true
 	_tables[seat] = float(_rules.drink_seconds)
@@ -223,10 +257,12 @@ func _finish_guest(seat: int) -> void:
 	var guest_id := _occupants[seat]
 	var anger := float(_irritation.get(guest_id, 0.0))
 	var drinking := _drinking[seat]
+	var strong := bool(_strength.get(guest_id, false))
 	_tables[seat] = -1.0
 	_occupants[seat] = -1
 	_drinking[seat] = false
 	_irritation.erase(guest_id)
+	_strength.erase(guest_id)
 	if drinking:
 		var location := "seat:%d" % seat
 		var id := items.at(location)
@@ -234,12 +270,17 @@ func _finish_guest(seat: int) -> void:
 		if anger + 0.000000001 >= float(_rules.throw_threshold) and items.move_world(id, location, "floor"):
 			dish_thrown.emit(seat, id)
 	else:
+		if strong:
+			_broken_tables[seat / 2] = true
+		else:
+			_broken_chairs[seat] = true
+		furniture_changed.emit()
 		_lost += 1
 		_state.set_hype(_state.get_hype() - float(_rules.hype_lost))
 	guest_departed.emit(seat, guest_id)
 
 func _grow_irritation(id: int, step: float) -> void:
-	_irritation[id] = minf(1.0, float(_irritation[id]) + step / float(_rules.irritation_seconds))
+	_irritation[id] = minf(1.0, float(_irritation[id]) + step / float(_rules.patience_seconds))
 
 ## Advance to successive event boundaries; behavior is independent of frame size.
 func advance(seconds: float) -> void:
@@ -250,6 +291,14 @@ func advance(seconds: float) -> void:
 		for i in _tables.size():
 			if _tables[i] >= 0.0 and _tables[i] <= 0.0:
 				_finish_guest(i)
+		for id in _queue.duplicate():
+			if float(_queue_wait[id]) >= 1.0:
+				_queue.erase(id)
+				_queue_wait.erase(id)
+				_strength.erase(id)
+				_lost += 1
+				queue_departed.emit(id)
+				_state.set_hype(_state.get_hype() - float(_rules.hype_lost))
 		if _arrival_left <= 0.0:
 			_enqueue()
 			_arrival_left = float(_rules.arrival_seconds)
@@ -258,6 +307,8 @@ func advance(seconds: float) -> void:
 		var step := minf(remaining, _arrival_left)
 		if _pour_left > 0.0:
 			step = minf(step, _pour_left)
+		for id in _queue:
+			step = minf(step, maxf(0.000000001, (1.0 - float(_queue_wait[id])) * float(_rules.queue_seconds)))
 		for patience in _tables:
 			if patience > 0.0:
 				step = minf(step, patience)
@@ -266,9 +317,7 @@ func advance(seconds: float) -> void:
 			if _pour_left == 0.0:
 				items.set_content(items.at("barrel"), "beer")
 		for id in _queue:
-			_grow_irritation(id, step)
-		if _escort >= 0:
-			_grow_irritation(_escort, step)
+			_queue_wait[id] = minf(1.0, float(_queue_wait[id]) + step / float(_rules.queue_seconds))
 		for i in _tables.size():
 			if _tables[i] > 0.0:
 				if not _drinking[i]:

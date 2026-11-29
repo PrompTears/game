@@ -11,14 +11,11 @@ void fragment() {
 	if (length(max(p, vec2(0.0))) + min(max(p.x, p.y), 0.0) > 0.10) {
 		discard;
 	}
-	vec3 col = vec3(1.0);
-	vec2 icon_uv = (UV - vec2(0.12, 0.03)) / vec2(0.76, 0.74);
+	vec3 col = mix(vec3(1.0), fill_color.rgb, step(1.0 - progress, UV.y));
+	vec2 icon_uv = (UV - vec2(0.10, 0.10)) / vec2(0.80, 0.80);
 	if (all(greaterThanEqual(icon_uv, vec2(0.0))) && all(lessThanEqual(icon_uv, vec2(1.0)))) {
 		vec4 tex = texture(symbol, icon_uv);
 		col = mix(col, tex.rgb, tex.a);
-	}
-	if (UV.x >= 0.13 && UV.x <= 0.87 && UV.y >= 0.82 && UV.y <= 0.92) {
-		col = UV.x <= 0.13 + 0.74 * progress ? fill_color.rgb : vec3(0.89, 0.91, 0.90);
 	}
 	ALBEDO = col;
 }

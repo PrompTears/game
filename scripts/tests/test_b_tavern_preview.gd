@@ -51,7 +51,7 @@ func _run() -> void:
 	Input.action_release("move_forward")
 	_check(player.position.z > start.z + 0.5, "forward movement relative to initial camera yaw")
 	await _frames(40)
-	_check(rig.global_position.distance_to(player.global_position + Vector3.UP * 1.45) < 0.05, "camera settles on moving target")
+	_check(rig.global_position.distance_to(player.global_position + Vector3.UP * rig.PIVOT_HEIGHT) < 0.05, "camera settles on moving target")
 	var old_yaw: float = rig.rotation.y
 	rig.look_motion(Vector2(300, -100000))
 	_check(rig.pitch == rig.MAX_PITCH and is_equal_approx(rig.rotation.y, old_yaw), "pitch clamps and yaw target does not snap")
@@ -69,6 +69,27 @@ func _run() -> void:
 	await _frames(45)
 	Input.action_release("move_back")
 	_check(player.position.x >= -6.55, "character cannot walk through wall")
+	# Strafe follows look without changing yaw; no horizontal camera lag.
+	rig.yaw = 0.0
+	await _frames(45)
+	player.position = Vector3(0,0,3)
+	player.reset_physics_interpolation()
+	Input.action_press("move_right")
+	await _frames(20)
+	Input.action_release("move_right")
+	_check(player.position.x > 0.5 and absf(angle_difference(player.rotation.y, 0.0)) < 0.01, "strafe does not rotate character")
+	# Jump over the counter from the hall toward the work zone.
+	player.position = Vector3(-2.1,0,-1.35)
+	player.reset_physics_interpolation()
+	await _frames(5)
+	Input.action_press("jump")
+	await _frames(9)
+	Input.action_release("jump")
+	Input.action_press("move_forward")
+	await _frames(35)
+	Input.action_release("move_forward")
+	await _frames(40)
+	_check(player.position.z < -3.3 and player.is_on_floor(), "jump crosses counter")
 	# Geometry checks are independent of whether a contextual action is available.
 	for i in scene.targets.size():
 		player.position = scene.targets[i].position + (Vector3(0, 0, 0.9) if i >= 2 and i < 5 else Vector3.ZERO)
@@ -117,10 +138,14 @@ func _run() -> void:
 	_check(scene.service.view().served == 1 and state.get_coins() == coins - int(scene.service.rules().supply_price) + int(scene.service.rules().beer_price), "complete sale through input")
 	_check(scene.service.view().drinking[0], "guest stays to drink")
 	scene.service.advance(float(scene.service.rules().drink_seconds))
-	player.position = scene.targets[5].position
-	await _frames(3)
-	_press_interact()
-	await _frames(3)
+	var floor_id: int = scene.service.items.at("floor")
+	if floor_id >= 0:
+		scene.service.pick_dropped(floor_id)
+	else:
+		player.position = scene.targets[5].position
+		await _frames(3)
+		_press_interact()
+		await _frames(3)
 	var id: int = scene.service.items.hand()
 	_check(id >= 0 and scene.service.drop(), "drop dirty mug")
 	await _frames(100)
@@ -128,9 +153,9 @@ func _run() -> void:
 	_check(model.location == "floor" and not model.freeze and model.position.y > -0.1 and model.position.y < 0.5, "physical dropped item rests on floor")
 	# Angry guest throws from table, not player, and the mug remains recoverable.
 	scene.service.start()
-	scene.service.advance(20.0)
 	scene.service.pick_guest()
 	scene.service.seat_guest(0)
+	scene.service.advance(3.0)
 	scene.service.rack_action()
 	scene.service.barrel_action()
 	scene.service.advance(float(scene.service.rules().pour_seconds))
@@ -143,6 +168,15 @@ func _run() -> void:
 	_check(thrown_model.location == "floor" and not thrown_model.freeze and thrown_model.position.distance_to(scene.guests[0].position) < 3.0, "throw originates at guest table")
 	await _frames(100)
 	_check(thrown_model.position.y > -0.1 and thrown_model.position.y < 0.5, "thrown dish lands on floor")
+	# Queue advances without swapping model identity or teleporting.
+	scene.service.start()
+	var next_id: int = scene.service.view().queue[1]
+	var slot: int = scene.queue_ids.find(next_id)
+	var old_pos: Vector3 = scene.queue_models[slot].position
+	scene.service.pick_guest()
+	_check(scene.queue_ids.find(next_id) == slot and scene.queue_models[slot].position == old_pos, "queue preserves identity and initial position")
+	await _frames(35)
+	_check(scene.queue_models[slot].position.z < old_pos.z - 0.5, "queue advances gradually")
 	# Two adjacent actionable seats: camera direction cannot change selection.
 	scene.service.start()
 	scene.service.pick_guest()

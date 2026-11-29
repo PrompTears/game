@@ -4,15 +4,19 @@
 	"supply_price": 3,
 	"beer_price": 8,
 	"pour_seconds": 2.0,
-	"arrival_seconds": 8.0,
-	"patience_seconds": 55.0,
+	"arrival_seconds": 6.0,
+	"patience_seconds": 25.0,
 	"hype_served": 5.0,
 	"hype_lost": 4.0,
 	"queue_capacity": 6,
 	"initial_guests": 3,
 	"mug_count": 6,
 	"counter_slots": 3,
-	"irritation_seconds": 180.0,
 	"throw_threshold": 0.1,
-	"drink_seconds": 5.0
+	"drink_seconds": 5.0,
+	"queue_seconds": 30.0,
+	"queue_move_speed": 2.2,
+	"guest_height": 1.75,
+	"player_height_ratio": 0.75,
+	"weak_height_ratio": 0.5
 }
