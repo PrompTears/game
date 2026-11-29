@@ -386,7 +386,7 @@ Heat растёт от: суммы ставок, шулерских схем, д
 |---|---|
 | `EventBus` | Глобальные сигналы |
 | `GameState` | День, фаза, ресурсы, квоки, Hype, Heat |
-| `PhaseManager` | PREP → RAID_TRIP → ALLOCATE → TAVERN → PIT → REPORT |
+| `PhaseManager` | PREP → EXPEDITION → ALLOCATE → TAVERN → PIT → REPORT |
 | `Economy` | Цены, ставки, доля дома, дневная прибыль |
 | `HeatSystem` | Heat, пороги, запуск облав |
 | `NetSession` | Хост/клиент (ENet), роли |
@@ -580,3 +580,5 @@ res://
 3. Смерть бойца навсегда или травма?
 4. Общая касса или личные монеты?
 5. Нужна ли в MVP ветка «Должники (люди)» или оставить в Optional?
+
+Разделение работы: docs/TEAM.md
