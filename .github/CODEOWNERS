@@ -1,0 +1,59 @@
+# Владельцы по таблице docs/TEAM.md §2.
+# ЗАМЕНИТЬ @dev-a / @dev-b на реальные GitHub-имена (по одному разработчику).
+# В CODEOWNERS позднее совпадение важнее раннего — частые пути идут после общих.
+
+# По умолчанию (в т.ч. docs/GAME_BRIEF.md — правы только по совместному решению)
+* @dev-a @dev-b
+
+# A — «Мир и действие»
+/scenes/player/ @dev-a
+/scenes/combat/ @dev-a
+/scenes/expedition/ @dev-a
+/scenes/net/ @dev-a
+/scenes/dev/ @dev-a
+/scripts/core/player/ @dev-a
+/data/player/ @dev-a
+/data/enemies/ @dev-a
+/data/skills/ @dev-a
+
+# B — «Заведение и экономика»
+/scenes/venue/ @dev-b
+/scenes/guest/ @dev-b
+/scenes/raid/ @dev-b
+/scenes/quok/ @dev-b
+/scenes/ui/ @dev-b
+/scripts/systems/ @dev-b
+/data/quoks/ @dev-b
+/data/traits/ @dev-b
+/data/jobs/ @dev-b
+/data/guests/ @dev-b
+/data/recipes/ @dev-b
+/data/upgrades/ @dev-b
+
+# Общее, владелец B (A приносит маленькие [SHARED]-правки)
+/autoload/ @dev-b
+/project.godot @dev-b
+/data/balance.json @dev-b
+/scripts/core/quok_data.gd @dev-b
+/scripts/core/balance.gd @dev-b
+/scenes/Main.tscn @dev-b
+/scripts/core/main.gd @dev-b
+/scenes/ui/DebugPanel.tscn @dev-a @dev-b
+/scenes/ui/debug_panel.gd @dev-a @dev-b
+/AGENTS.md @dev-b
+/README.md @dev-b
+/docs/CONTRACTS.md @dev-b
+/.gitignore @dev-b
+/.gitattributes @dev-b
+/.editorconfig @dev-b
+/icon.svg @dev-b
+/.github/ @dev-b
+
+# Оба (DECISIONS.md — только дописывать; scripts/tests — каждый свои файлы)
+/docs/DECISIONS.md @dev-a @dev-b
+/docs/TEAM.md @dev-a @dev-b
+/docs/tasks/ @dev-a @dev-b
+/scripts/tests/ @dev-a @dev-b
+
+# Исключение внутри B-папки: поимка (M3) принадлежит A (TEAM.md §2)
+/scripts/systems/capture/ @dev-a
