@@ -13,6 +13,7 @@ func setup(id: int) -> void:
 	collision_layer = 4
 	collision_mask = 1 | 4 | 8
 	mass = 0.2
+	continuous_cd = true
 	freeze = true
 	var shape := CylinderShape3D.new()
 	shape.radius = 0.15
@@ -78,12 +79,12 @@ func move_to_slot(where: String, at: Vector3, yaw: float = 0.0) -> void:
 	global_position = at
 	global_rotation = Vector3(0, yaw, 0)
 
-func release(at: Vector3, direction: Vector3) -> void:
+func release(at: Vector3, direction: Vector3, speed: float = 2.5) -> void:
 	location = "floor"
 	global_position = at
 	collision_layer = 4
 	collision_mask = 1 | 4 | 8
 	freeze = false
 	sleeping = false
-	linear_velocity = direction * 2.5 + Vector3.UP * 1.5
+	linear_velocity = direction * speed + Vector3.UP * 1.5
 	angular_velocity = Vector3(2.8, 1.2, -2.0)

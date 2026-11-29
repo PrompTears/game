@@ -36,6 +36,22 @@ func _run() -> void:
 		quit(1)
 		return
 	await _frames(5)
+	_check(not scene.service.is_running(), "starts closed")
+	scene.player.position = Vector3(0.3, 0, -1.4)
+	await _frames(3)
+	_press_interact()
+	await _frames(3)
+	_check(scene.shop.visible, "E opens shop at counter")
+	scene.shop_buttons["table"].pressed.emit()
+	_check(scene.service.upgrades.table == 1 and scene.room.get_node("Furniture").get_child(2).visible, "purchase unlocks table visually")
+	scene.open_button.pressed.emit()
+	_check(scene.service.is_running() and not scene.shop.visible, "open button starts shift")
+	scene.service.progression = false
+	scene.service.stop()
+	scene.service.start()
+	scene.player.position = Vector3(0,0,4.8)
+	scene.player.reset_physics_interpolation()
+	await _frames(5)
 	var rig = scene.camera_rig
 	var player = scene.player
 	_check(rig.camera.is_current() and rig.camera.projection == Camera3D.PROJECTION_PERSPECTIVE, "perspective follow camera active")
@@ -151,6 +167,19 @@ func _run() -> void:
 	await _frames(100)
 	var model = scene.item_models[id]
 	_check(model.location == "floor" and not model.freeze and model.position.y > -0.1 and model.position.y < 0.5, "physical dropped item rests on floor")
+	# Q is charged until released, and launches the same item.
+	scene.service.start()
+	scene.service.rack_action()
+	var charged_id: int = scene.service.items.hand()
+	var q := InputEventKey.new()
+	q.physical_keycode = KEY_Q
+	q.pressed = true
+	scene._unhandled_input(q)
+	await _frames(80)
+	_check(scene.service.items.hand() == charged_id and scene._charge >= 1.19, "Q hold charges without releasing")
+	q.pressed = false
+	scene._unhandled_input(q)
+	_check(scene.service.items.hand() < 0 and scene.item_models[charged_id].linear_velocity.length() > 8.0, "Q release launches charged item")
 	# Angry guest throws from table, not player, and the mug remains recoverable.
 	scene.service.start()
 	scene.service.pick_guest()
@@ -196,6 +225,34 @@ func _run() -> void:
 	scene.escort_model.position = player.position
 	scene._find_target()
 	_check(scene._nearest == 6, "clearly closer chair wins")
+	# Actual progression scene: two upgrades, physical payment, collection.
+	scene.service.stop()
+	scene.service.progression = true
+	state.add_coins(100)
+	_check(scene.service.buy_upgrade("rack") and scene.service.buy_upgrade("barrel"), "buy extra working stations")
+	scene.service.start()
+	_check(scene.extra_rack.visible and scene.extra_barrel.visible, "new stations visible")
+	scene.service.pick_guest()
+	scene.service.seat_guest(0)
+	scene.service.rack_action(1)
+	scene.service.barrel_action(1)
+	scene.service.advance(float(scene.service.rules().pour_seconds))
+	scene.service.barrel_action(1)
+	var money: int = state.get_coins()
+	scene.service.seat_action(0)
+	_check(state.get_coins() == money and scene.coin_models.size() == 1, "payment exists as physical coin, not balance")
+	var payment: int = scene.coin_models.keys()[0]
+	var coin: RigidBody3D = scene.coin_models[payment]
+	_check(coin.linear_velocity.length() > 1.0 and not coin.freeze, "payment launches from guest")
+	player.position = Vector3(0, 0, 2)
+	coin.position = player.position + Vector3.UP * 0.4
+	scene._collect_nearby()
+	_check(state.get_coins() == money + int(scene.service.rules().beer_price) and not scene.coin_models.has(payment), "physical coin collected once")
+	scene._collect_nearby()
+	_check(state.get_coins() == money + int(scene.service.rules().beer_price), "cannot double collect coin")
+	scene.service.request_close()
+	scene.service.advance(float(scene.service.rules().patience_seconds) + 1)
+	_check(not scene.service.is_running() and scene.extra_barrel.visible, "closed shift keeps purchased equipment")
 	scene.queue_free()
 	await process_frame
 	print("B-PREVIEW: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)

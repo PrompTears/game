@@ -13,7 +13,7 @@ func reset(count: int) -> void:
 		create("mug", "empty", "rack")
 
 func create(kind: String, content: String, location: String) -> int:
-	if location == "hand" or (location not in ["rack", "floor"] and at(location) >= 0):
+	if location == "hand" or (location not in ["rack", "rack2", "floor"] and at(location) >= 0):
 		return -1
 	var id := _next_id
 	_next_id += 1
@@ -43,7 +43,7 @@ func pickup(id: int) -> bool:
 	return true
 
 func place(location: String) -> bool:
-	if _hand < 0 or location == "hand" or (location not in ["rack", "floor"] and at(location) >= 0):
+	if _hand < 0 or location == "hand" or (location not in ["rack", "rack2", "floor"] and at(location) >= 0):
 		return false
 	_items[_hand].location = location
 	_hand = -1
@@ -57,7 +57,7 @@ func set_content(id: int, content: String) -> void:
 func move_world(id: int, source: String, destination: String) -> bool:
 	if not _items.has(id) or id == _hand or _items[id].location != source or destination == "hand":
 		return false
-	if destination not in ["rack", "floor"] and at(destination) >= 0:
+	if destination not in ["rack", "rack2", "floor"] and at(destination) >= 0:
 		return false
 	_items[id].location = destination
 	return true

@@ -5,6 +5,7 @@ signal changed
 signal guest_departed(seat: int, guest_id: int)
 signal dish_thrown(seat: int, item_id: int)
 signal shift_reset
+signal payment_spawned(id: int, seat: int, amount: int)
 signal furniture_changed
 signal queue_departed(guest_id: int)
 
@@ -29,6 +30,58 @@ var items := ITEMS.new()
 var _running := false
 var _served := 0
 var _lost := 0
+var upgrades := {"table": 0, "rack": 0, "barrel": 0, "decor": 0}
+var payments: Dictionary = {}
+var _payment_id := 0
+var _rich: Dictionary = {}
+var _second_pour := 0.0
+var _shift_left := 0.0
+var _closing := false
+var progression := false
+
+func prepare() -> void:
+	stop()
+	_state.set_hype(float(upgrades.decor) * float(_rules.decor_hype))
+
+func buy_upgrade(kind: String) -> bool:
+	if _running or not upgrades.has(kind) or upgrades[kind] >= 1:
+		return false
+	var price := int(_rules.upgrade_prices[kind])
+	if _state.get_coins() < price + int(_rules.supply_price) or not _state.spend_coins(price):
+		return false
+	upgrades[kind] += 1
+	if kind == "decor":
+		_state.set_hype(float(upgrades.decor) * float(_rules.decor_hype))
+	changed.emit()
+	return true
+
+func collect_payment(id: int) -> bool:
+	if not payments.has(id):
+		return false
+	var amount: int = payments[id]
+	payments.erase(id)
+	_state.add_coins(amount)
+	changed.emit()
+	return true
+
+func seat_unlocked(seat: int) -> bool:
+	return not progression or seat < 4 or upgrades.table > 0
+
+func request_close() -> void:
+	if _running:
+		_closing = true
+		if _escort >= 0:
+			_queue_wait.erase(_escort)
+			_strength.erase(_escort)
+			_rich.erase(_escort)
+			_escort = -1
+		for id in _queue:
+			_queue_wait.erase(id)
+			_strength.erase(id)
+			_rich.erase(id)
+		_queue.clear()
+		changed.emit()
+
 
 func _init(state: Node, table_count: int) -> void:
 	_state = state
@@ -41,6 +94,14 @@ func _init(state: Node, table_count: int) -> void:
 	_tables.fill(-1.0)
 
 func start() -> void:
+	if progression and _running:
+		return
+	_rich.clear()
+	_second_pour = 0.0
+	_closing = false
+	_shift_left = float(_rules.shift_seconds)
+	if progression:
+		_state.set_hype(float(upgrades.decor) * float(_rules.decor_hype))
 	_irritation.clear()
 	_queue_wait.clear()
 	_strength.clear()
@@ -57,6 +118,9 @@ func start() -> void:
 	_arrival_left = float(_rules.arrival_seconds)
 	_pour_left = 0.0
 	items.reset(int(_rules.mug_count))
+	if upgrades.rack > 0:
+		for i in int(_rules.mug_count):
+			items.create("mug", "empty", "rack2")
 	_served = 0
 	_lost = 0
 	_running = true
@@ -64,6 +128,8 @@ func start() -> void:
 	advance(0.0)
 
 func stop() -> void:
+	_rich.clear()
+	_second_pour = 0.0
 	_irritation.clear()
 	_queue_wait.clear()
 	_strength.clear()
@@ -89,13 +155,14 @@ func rules() -> Dictionary:
 func view() -> Dictionary:
 	return {"tables": _tables.duplicate(), "queue": _queue.duplicate(), "escort": _escort, "occupants": _occupants.duplicate(), "pour_left": _pour_left,
 		"irritation": _irritation.duplicate(), "queue_wait": _queue_wait.duplicate(), "strength": _strength.duplicate(), "broken_chairs": _broken_chairs.duplicate(), "broken_tables": _broken_tables.duplicate(), "drinking": _drinking.duplicate(), "items": items.snapshot(), "hand": items.hand(), "served": _served, "lost": _lost,
-		"running": _running}
+		"running": _running, "rich": _rich.duplicate(), "second_pour": _second_pour, "closing": _closing, "shift_left": _shift_left}
 
 func _enqueue() -> void:
 	if _queue.size() < int(_rules.queue_capacity):
 		_queue.append(_next_id)
 		_queue_wait[_next_id] = 0.0
-		_strength[_next_id] = _next_id % 2 == 1
+		_rich[_next_id] = progression and _state.get_hype() >= float(_rules.rich_hype) and _next_id % 3 == 0
+		_strength[_next_id] = _next_id % 2 == 1 and not _rich[_next_id]
 		_next_id += 1
 
 func can_pick_guest() -> bool:
@@ -109,7 +176,7 @@ func pick_guest() -> bool:
 	return true
 
 func can_seat_guest(seat: int) -> bool:
-	return _running and _escort >= 0 and seat >= 0 and seat < _tables.size() and not seat_broken(seat) and _tables[seat] == -1.0 and items.at("seat:%d" % seat) < 0
+	return _running and _escort >= 0 and seat >= 0 and seat < _tables.size() and seat_unlocked(seat) and not seat_broken(seat) and _tables[seat] == -1.0 and items.at("seat:%d" % seat) < 0
 
 func seat_guest(seat: int) -> bool:
 	if not can_seat_guest(seat):
@@ -124,7 +191,7 @@ func seat_guest(seat: int) -> bool:
 
 func _has_free_seat() -> bool:
 	for i in _tables.size():
-		if _tables[i] < 0.0 and not seat_broken(i) and items.at("seat:%d" % i) < 0:
+		if _tables[i] < 0.0 and seat_unlocked(i) and not seat_broken(i) and items.at("seat:%d" % i) < 0:
 			return true
 	return false
 
@@ -146,38 +213,53 @@ func repair(seat: int) -> bool:
 func _hand_content() -> String:
 	return str(items.item(items.hand()).get("content", ""))
 
-func can_rack_action() -> bool:
+func can_rack_action(slot: int = 0) -> bool:
+	if slot < 0 or slot > int(upgrades.rack):
+		return false
+	var location := "rack" if slot == 0 else "rack2"
 	if not _running or _escort >= 0:
 		return false
 	var id := items.hand()
-	return items.at("rack") >= 0 if id < 0 else items.item(id).kind == "mug" and _hand_content() in ["empty", "dirty"]
+	return items.at(location) >= 0 if id < 0 else items.item(id).kind == "mug" and _hand_content() in ["empty", "dirty"] and _rack_count(location) < int(_rules.mug_count)
 
-func rack_action() -> bool:
-	if not can_rack_action():
+func _rack_count(location: String) -> int:
+	var count := 0
+	for item in items.snapshot().values():
+		if item.location == location:
+			count += 1
+	return count
+
+func rack_action(slot: int = 0) -> bool:
+	var location := "rack" if slot == 0 else "rack2"
+	if not can_rack_action(slot):
 		return false
 	var id := items.hand()
 	if id >= 0:
 		if items.item(id).kind != "mug" or _hand_content() not in ["empty", "dirty"]:
 			return false
 		items.set_content(id, "empty")
-		items.place("rack")
+		items.place(location)
 	else:
-		if not items.pickup(items.at("rack")):
+		if not items.pickup(items.at(location)):
 			return false
 	changed.emit()
 	return true
 
-func can_barrel_action() -> bool:
-	if not _running or _escort >= 0 or _pour_left > 0.0:
+func can_barrel_action(slot: int = 0) -> bool:
+	if slot < 0 or slot > int(upgrades.barrel):
 		return false
-	if items.at("barrel") >= 0:
+	var location := "barrel" if slot == 0 else "barrel2"
+	if not _running or _escort >= 0 or (_pour_left if slot == 0 else _second_pour) > 0.0:
+		return false
+	if items.at(location) >= 0:
 		return items.hand() < 0
 	return items.hand() >= 0 and items.item(items.hand()).kind == "mug" and _hand_content() == "empty" and _state.get_coins() >= int(_rules.supply_price)
 
-func barrel_action() -> bool:
-	if not can_barrel_action():
+func barrel_action(slot: int = 0) -> bool:
+	var location := "barrel" if slot == 0 else "barrel2"
+	if not can_barrel_action(slot):
 		return false
-	var id := items.at("barrel")
+	var id := items.at(location)
 	if id >= 0:
 		if not items.pickup(id):
 			return false
@@ -186,8 +268,11 @@ func barrel_action() -> bool:
 			return false
 		if not _state.spend_coins(int(_rules.supply_price)):
 			return false
-		items.place("barrel")
-		_pour_left = float(_rules.pour_seconds)
+		items.place(location)
+		if slot == 0:
+			_pour_left = float(_rules.pour_seconds)
+		else:
+			_second_pour = float(_rules.pour_seconds)
 	changed.emit()
 	return true
 
@@ -248,8 +333,15 @@ func seat_action(seat: int) -> bool:
 	_drinking[seat] = true
 	_tables[seat] = float(_rules.drink_seconds)
 	_served += 1
-	_state.add_coins(int(_rules.beer_price))
-	_state.set_hype(_state.get_hype() + float(_rules.hype_served))
+	var amount := int(_rules.rich_price) if _rich.get(_occupants[seat], false) else int(_rules.beer_price)
+	if progression:
+		var payment_id := _payment_id
+		_payment_id += 1
+		payments[payment_id] = amount
+		payment_spawned.emit(payment_id, seat, amount)
+	else:
+		_state.add_coins(amount)
+	_state.set_hype(_state.get_hype() + float(_rules.hype_served) * (1.0 - float(_irritation[_occupants[seat]]) if progression else 1.0))
 	changed.emit()
 	return true
 
@@ -263,6 +355,7 @@ func _finish_guest(seat: int) -> void:
 	_drinking[seat] = false
 	_irritation.erase(guest_id)
 	_strength.erase(guest_id)
+	_rich.erase(guest_id)
 	if drinking:
 		var location := "seat:%d" % seat
 		var id := items.at(location)
@@ -288,6 +381,8 @@ func advance(seconds: float) -> void:
 		return
 	var remaining := seconds
 	while true:
+		if progression and _shift_left <= 0.0 and not _closing:
+			request_close()
 		for i in _tables.size():
 			if _tables[i] >= 0.0 and _tables[i] <= 0.0:
 				_finish_guest(i)
@@ -296,17 +391,23 @@ func advance(seconds: float) -> void:
 				_queue.erase(id)
 				_queue_wait.erase(id)
 				_strength.erase(id)
+				_rich.erase(id)
 				_lost += 1
 				queue_departed.emit(id)
 				_state.set_hype(_state.get_hype() - float(_rules.hype_lost))
 		if _arrival_left <= 0.0:
-			_enqueue()
+			if not _closing:
+				_enqueue()
 			_arrival_left = float(_rules.arrival_seconds)
 		if remaining <= 0.0:
 			break
 		var step := minf(remaining, _arrival_left)
+		if progression and not _closing:
+			step = minf(step, _shift_left)
 		if _pour_left > 0.0:
 			step = minf(step, _pour_left)
+		if _second_pour > 0.0:
+			step = minf(step, _second_pour)
 		for id in _queue:
 			step = minf(step, maxf(0.000000001, (1.0 - float(_queue_wait[id])) * float(_rules.queue_seconds)))
 		for patience in _tables:
@@ -316,6 +417,10 @@ func advance(seconds: float) -> void:
 			_pour_left = maxf(0.0, _pour_left - step)
 			if _pour_left == 0.0:
 				items.set_content(items.at("barrel"), "beer")
+		if _second_pour > 0.0:
+			_second_pour = maxf(0.0, _second_pour - step)
+			if _second_pour == 0.0:
+				items.set_content(items.at("barrel2"), "beer")
 		for id in _queue:
 			_queue_wait[id] = minf(1.0, float(_queue_wait[id]) + step / float(_rules.queue_seconds))
 		for i in _tables.size():
@@ -324,5 +429,9 @@ func advance(seconds: float) -> void:
 					_grow_irritation(_occupants[i], step)
 				_tables[i] = maxf(0.0, _tables[i] - step)
 		_arrival_left = maxf(0.0, _arrival_left - step)
+		if progression:
+			_shift_left = maxf(0.0, _shift_left - step)
 		remaining = maxf(0.0, remaining - step)
 	changed.emit()
+	if progression and _closing and _escort < 0 and _occupants.count(-1) == _occupants.size():
+		prepare()

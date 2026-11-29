@@ -18,5 +18,17 @@
 	"queue_move_speed": 2.2,
 	"guest_height": 1.75,
 	"player_height_ratio": 0.75,
-	"weak_height_ratio": 0.5
+	"weak_height_ratio": 0.5,
+	"upgrade_prices": {
+		"table": 25,
+		"rack": 20,
+		"barrel": 35,
+		"decor": 15
+	},
+	"decor_hype": 15,
+	"rich_hype": 25,
+	"rich_price": 24,
+	"shift_seconds": 120,
+	"throw_charge_seconds": 1.2,
+	"throw_max_speed": 9.0
 }

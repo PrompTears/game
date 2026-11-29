@@ -43,13 +43,33 @@ var queue_bubbles: Array[MeshInstance3D] = []
 var escort_bubble: MeshInstance3D
 var departures: Array[Dictionary] = []
 var _pickup_origin := Vector3.ZERO
+var _charge := -1.0
+var _throw_speed := 2.5
+var shop: PanelContainer
+var shop_buttons: Dictionary = {}
+var shop_names := {"table":"Стол + 2 места", "rack":"Полка + 6 кружек", "barrel":"Вторая бочка", "decor":"Декор + Hype"}
+var open_button: Button
+var coin_models: Dictionary = {}
+var extra_rack: Node3D
+var extra_barrel: Node3D
+var decor: Node3D
+var table_colliders: Array[StaticBody3D] = []
+var extra_colliders: Array[StaticBody3D] = []
+var _shop_near := false
+var _last_upgrades: Dictionary = {}
+var _shop_marker: Label3D
+var charge_meter: ProgressBar
+var second_stream: MeshInstance3D
+const EXTRA_RACK_POS := Vector3(-5.65, 0, -5.6)
+const EXTRA_BARREL_POS := Vector3(2.5, 0, -5.6)
+
 
 func _ready() -> void:
 	get_tree().set_physics_interpolation_enabled(true)
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	PhaseManager.start_new_game()
-	PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
+	PhaseManager.go_to_phase(PhaseManager.Phase.PREP)
 	room = ROOM.instantiate()
 	add_child(room)
 	for path in ["Stations/Rack", "Stations/Barrel", "Stations/Counter0", "Stations/Counter1", "Stations/Counter2"]:
@@ -78,6 +98,7 @@ func _ready() -> void:
 		guests.append(guest)
 	_make_hud()
 	service = SERVICE.new(GameState, guests.size())
+	service.progression = true
 	_rules = service.rules()
 	for i in int(_rules.queue_capacity):
 		var model = PERSON.new()
@@ -105,7 +126,10 @@ func _ready() -> void:
 	service.furniture_changed.connect(_refresh_furniture)
 	EventBus.resources_changed.connect(_refresh)
 	EventBus.hype_changed.connect(func(_value: float): _refresh())
-	service.start()
+	_make_upgrades()
+	_make_shop()
+	service.payment_spawned.connect(_spawn_payment)
+	service.prepare()
 
 func _ratio(state: Dictionary, id: int) -> float:
 	return 1.0 if state.strength.get(id, false) else float(_rules.weak_height_ratio)
@@ -134,6 +158,7 @@ func _sync_queue(state: Dictionary) -> void:
 			queue_models[i].position = goal if index < int(_rules.initial_guests) and state.queue_wait[id] == 0.0 and id < int(_rules.initial_guests) else entrance.position + Vector3(0, 0, minf(5.2, (index + 1) * 0.85))
 			queue_models[i].reset_physics_interpolation()
 			queue_models[i].set_size_ratio(_ratio(state, id))
+			queue_models[i].set_rich(state.rich.get(id, false))
 		queue_goals[i] = goal
 		queue_models[i].show()
 		queue_bubbles[i].position.y = queue_models[i].body_top + 0.36
@@ -204,6 +229,7 @@ func _progress_icon(parent: Node3D, height: float) -> MeshInstance3D:
 	return icon
 
 func _reset_views() -> void:
+	_charge = -1.0
 	for model in item_models.values():
 		model.queue_free()
 	item_models.clear()
@@ -266,7 +292,7 @@ func _make_player() -> void:
 	player.add_child(player_model)
 	player_model.setup(Color("4d9e9b"), false, 0.75)
 
-func _box(pos: Vector3, size: Vector3, layer: int = 1) -> void:
+func _box(pos: Vector3, size: Vector3, layer: int = 1) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.collision_layer = layer
 	body.collision_mask = 0
@@ -277,6 +303,7 @@ func _box(pos: Vector3, size: Vector3, layer: int = 1) -> void:
 	shape.size = size
 	col.shape = shape
 	body.add_child(col)
+	return body
 
 func _make_colliders() -> void:
 	for wall in room.get_node("Room").get_children():
@@ -287,7 +314,7 @@ func _make_colliders() -> void:
 	_box(Vector3(0, 1.7, 13.85), Vector3(14, 3.4, 0.3))
 	for table in room.get_node("Furniture").get_children():
 		var pos: Vector3 = table.position
-		_box(pos + Vector3(0, 0.5, 0), Vector3(2.5, 1.0, 1.33))
+		table_colliders.append(_box(pos + Vector3(0, 0.5, 0), Vector3(2.5, 1.0, 1.33)))
 	for path in ["Kitchen/Rack", "Kitchen/Barrel"]:
 		var pos: Vector3 = room.get_node(path).position
 		_box(pos + Vector3(0, 0.55, 0), Vector3(1.95, 1.1, 1.15))
@@ -343,6 +370,20 @@ func _make_hud() -> void:
 	pause_label.hide()
 
 func _physics_process(delta: float) -> void:
+	if _paused or (shop != null and shop.visible):
+		return
+	if _charge >= 0.0:
+		if service.items.hand() < 0:
+			_charge = -1.0
+		else:
+			_charge = minf(float(_rules.throw_charge_seconds), _charge + delta)
+	charge_meter.visible = _charge >= 0.0
+	charge_meter.value = maxf(0.0, _charge) / float(_rules.throw_charge_seconds)
+	_collect_nearby()
+	for model in item_models.values():
+		if model.location == "floor" and model.position.y < -2.0:
+			model.release(Vector3(0, 0.5, 2), Vector3.ZERO, 0.0)
+	_shop_near = player.position.distance_to(Vector3(0.3, 0, -1.4)) < 2.0
 	if _paused:
 		return
 	var direction := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
@@ -363,7 +404,10 @@ func _physics_process(delta: float) -> void:
 	_update_escort(delta)
 	_update_departures(delta)
 	_find_target()
-	service.advance(delta)
+	if service.is_running():
+		service.advance(delta)
+	else:
+		_refresh()
 
 ## Only actionable candidates participate. Camera yaw never affects target choice.
 func _action_available(index: int) -> bool:
@@ -434,9 +478,14 @@ func _find_target() -> void:
 			_dropped = id
 
 func _unhandled_input(event: InputEvent) -> void:
+	if shop != null and shop.visible:
+		if event.is_action_pressed("pause"):
+			_toggle_shop(false)
+		return
 	if event is InputEventMouseMotion and not _paused and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		camera_rig.look_motion(event.relative)
 	elif event.is_action_pressed("pause") and not event.is_echo():
+		_charge = -1.0
 		_paused = not _paused
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _paused else Input.MOUSE_MODE_CAPTURED
 		for model in item_models.values():
@@ -445,13 +494,30 @@ func _unhandled_input(event: InputEvent) -> void:
 		_refresh()
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
 		PhaseManager.start_new_game()
-		PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
-		service.start()
+		PhaseManager.go_to_phase(PhaseManager.Phase.PREP)
+		_charge = -1.0
+		service.upgrades = {"table": 0, "rack": 0, "barrel": 0, "decor": 0}
+		service.payments.clear()
+		for model in coin_models.values():
+			model.queue_free()
+		coin_models.clear()
+		service.prepare()
 		_paused = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_refresh()
-	elif not _paused and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Q:
-		service.drop()
+	elif not _paused and event is InputEventKey and not event.echo and event.physical_keycode == KEY_Q:
+		if event.pressed and service.items.hand() >= 0:
+			_charge = 0.0
+		elif not event.pressed and _charge >= 0.0:
+			_throw_speed = lerpf(2.5, float(_rules.throw_max_speed), _charge / float(_rules.throw_charge_seconds))
+			_charge = -1.0
+			service.drop()
+			_throw_speed = 2.5
+	elif not _paused and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B:
+		if _shop_near and not service.is_running():
+			_toggle_shop(true)
+	elif not _paused and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F:
+		service.request_close()
 	elif not _paused and event.is_action_pressed("interact") and not event.is_echo():
 		_find_target()
 		_interact()
@@ -468,6 +534,16 @@ func _update_escort(delta: float) -> void:
 		escort_model.position = escort_model.position.move_toward(_trail[0], SPEED * 1.2 * delta)
 
 func _interact() -> void:
+	_charge = -1.0
+	if not service.is_running() and player.position.distance_to(Vector3(0.3, 0, -1.4)) < 2.0:
+		_toggle_shop(true)
+		return
+	if service.is_running() and service.upgrades.barrel > 0 and _extra_distance(EXTRA_BARREL_POS) < 1.5 and service.can_barrel_action(1):
+		service.barrel_action(1)
+		return
+	if service.is_running() and service.upgrades.rack > 0 and _extra_distance(EXTRA_RACK_POS) < 1.5 and service.can_rack_action(1):
+		service.rack_action(1)
+		return
 	if _dropped >= 0:
 		service.pick_dropped(_dropped)
 	elif _nearest == targets.size() - 1:
@@ -492,10 +568,12 @@ func _hand_position() -> Vector3:
 func _slot_position(location: String, rack_index: int) -> Vector3:
 	if location == "hand":
 		return _hand_position()
-	if location == "barrel":
-		return room.get_node("Kitchen/Barrel").position + Vector3(0, 1.22, 0.53)
-	if location == "rack":
-		return room.get_node("Kitchen/Rack").position + Vector3(-0.55 + (rack_index % 3) * 0.55, 1.22, -0.24 + floorf(rack_index / 3.0) * 0.48)
+	if location in ["barrel", "barrel2"]:
+		return (EXTRA_BARREL_POS if location == "barrel2" else room.get_node("Kitchen/Barrel").position) + Vector3(0, 1.22, 0.53)
+	if location in ["rack", "rack2"]:
+		var rack_pos: Vector3 = EXTRA_RACK_POS if location == "rack2" else room.get_node("Kitchen/Rack").position
+		rack_index %= int(_rules.mug_count)
+		return rack_pos + Vector3(-0.55 + (rack_index % 3) * 0.55, 1.22, -0.24 + floorf(rack_index / 3.0) * 0.48)
 	if location.begins_with("counter:"):
 		var i := int(location.get_slice(":", 1))
 		return Vector3(targets[2 + i].position.x, 1.22, -2.6)
@@ -510,7 +588,7 @@ func _sync_items(state: Dictionary) -> void:
 		if not state.items.has(id):
 			item_models[id].queue_free()
 			item_models.erase(id)
-	var rack_index := 0
+	var rack_indices := {"rack": 0, "rack2": 0}
 	for id in state.items:
 		var item: Dictionary = state.items[id]
 		var where: String = item.location
@@ -522,20 +600,31 @@ func _sync_items(state: Dictionary) -> void:
 		var model = item_models[id]
 		if where == "floor":
 			if model.location != "floor":
-				model.release(player.global_position + Vector3.UP * 1.05, -player.global_basis.z)
+				model.release(_hand_position(), -player.global_basis.z, _throw_speed)
 		else:
-			var at := _slot_position(where, rack_index)
+			var at := _slot_position(where, int(rack_indices.get(where, 0)))
 			if model.location != where or model.position.distance_squared_to(at) > 0.000001:
 				model.move_to_slot(where, at, player.rotation.y if where == "hand" else 0.0)
-		if where == "rack":
-			rack_index += 1
+		if rack_indices.has(where):
+			rack_indices[where] += 1
 		var ratio := 0.0
+		if where == "barrel2" and state.second_pour > 0.0:
+			ratio = 1.0 - float(state.second_pour) / float(_rules.pour_seconds)
 		if where == "barrel" and state.pour_left > 0.0:
 			ratio = 1.0 - float(state.pour_left) / float(_rules.pour_seconds)
 		model.display(item.content, ratio)
 	stream.visible = state.pour_left > 0.0
 
 func _prompt(state: Dictionary) -> void:
+	if not service.is_running() and _shop_near:
+		bubble.show_prompt("E", Vector3(0.3, 1.65, -2.6))
+		return
+	if service.is_running() and service.upgrades.barrel > 0 and _extra_distance(EXTRA_BARREL_POS) < 1.5 and service.can_barrel_action(1):
+		bubble.show_prompt("E", EXTRA_BARREL_POS + Vector3.UP * 2.65)
+		return
+	if service.is_running() and service.upgrades.rack > 0 and _extra_distance(EXTRA_RACK_POS) < 1.5 and service.can_rack_action(1):
+		bubble.show_prompt("E", EXTRA_RACK_POS + Vector3.UP * 1.7)
+		return
 	if _paused:
 		bubble.hide()
 		return
@@ -579,6 +668,8 @@ func _refresh() -> void:
 	if service == null or hud == null or bubble == null:
 		return
 	var state := service.view()
+	if not state.running and PhaseManager.Phase.TAVERN == GameState.get_current_phase():
+		PhaseManager.go_to_phase(PhaseManager.Phase.PREP)
 	_sync_queue(state)
 	if state.escort != _last_escort:
 		_last_escort = state.escort
@@ -586,6 +677,7 @@ func _refresh() -> void:
 		_trail.clear()
 		if escort_model.visible:
 			escort_model.set_size_ratio(_ratio(state, state.escort))
+			escort_model.set_rich(state.rich.get(state.escort, false))
 			escort_model.position = _pickup_origin
 			escort_model.reset_physics_interpolation()
 			_trail.append(Vector3(player.position.x, 0, player.position.z))
@@ -595,6 +687,7 @@ func _refresh() -> void:
 		guests[i].visible = state.tables[i] >= 0
 		if guests[i].visible:
 			guests[i].set_size_ratio(_ratio(state, state.occupants[i]))
+			guests[i].set_rich(state.rich.get(state.occupants[i], false))
 			guest_bubbles[i].position.y = guests[i].body_top + 0.36
 			var ratio: float = 1.0 - state.tables[i] / float(_rules.drink_seconds) if state.drinking[i] else state.irritation[state.occupants[i]]
 			guest_bubbles[i].update_status("drink" if state.drinking[i] else "order", ratio)
@@ -609,11 +702,163 @@ func _refresh() -> void:
 		if barrel_id >= 0 and state.pour_left > 0.0:
 			item_models[barrel_id].display("empty", 1.0 - float(state.pour_left) / float(_rules.pour_seconds))
 		stream.visible = state.pour_left > 0.0
-	var value := "●  %d" % GameState.get_coins()
+	var second_id := service.items.at("barrel2")
+	if second_id >= 0 and state.second_pour > 0.0:
+		item_models[second_id].display("empty", 1.0 - float(state.second_pour) / float(_rules.pour_seconds))
+	if second_stream != null:
+		second_stream.visible = state.second_pour > 0.0
+	_refresh_upgrades()
+	var value := "●  %d    Hype %d\n%s" % [GameState.get_coins(), int(GameState.get_hype()), ("Закрытие" if state.closing else "%d с  ·  F закрыть" % ceili(state.shift_left)) if state.running else "Закрыто · E у стойки"]
 	if hud.text != value:
 		hud.text = value
 	pause_label.visible = _paused
 	_prompt(state)
+
+func _extra_distance(pos: Vector3) -> float:
+	if player.position.z < pos.z + 0.65 or player.position.z > -3.15 or player.position.y > 1.15:
+		return INF
+	return player.position.distance_to(pos + Vector3(0,0,1.25))
+
+func _make_upgrades() -> void:
+	extra_rack = room.get_node("Kitchen/Rack").duplicate()
+	room.add_child(extra_rack)
+	extra_rack.position = EXTRA_RACK_POS
+	extra_barrel = room.get_node("Kitchen/Barrel").duplicate()
+	room.add_child(extra_barrel)
+	extra_barrel.position = EXTRA_BARREL_POS
+	for pos in [EXTRA_RACK_POS, EXTRA_BARREL_POS]:
+		extra_colliders.append(_box(pos + Vector3(0,0.55,0), Vector3(1.95,1.1,1.15)))
+	second_stream = stream.duplicate()
+	add_child(second_stream)
+	second_stream.position = EXTRA_BARREL_POS + Vector3(0,1.36,0.53)
+	_shop_marker = Label3D.new()
+	_shop_marker.text = "Улучшения / открытие"
+	_shop_marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_shop_marker.font_size = 38
+	room.add_child(_shop_marker)
+	_shop_marker.position = Vector3(0.3, 2.1, -2.6)
+	decor = Node3D.new()
+	room.add_child(decor)
+	for x in [-5.8, 5.8]:
+		var prop := MeshInstance3D.new()
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.45
+		mesh.height = 0.9
+		prop.mesh = mesh
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color("76b98c")
+		prop.material_override = mat
+		decor.add_child(prop)
+		prop.position = Vector3(x,0.55,5.7)
+
+func _refresh_upgrades() -> void:
+	if extra_rack == null:
+		return
+	_shop_marker.visible = not service.is_running()
+	if _last_upgrades != service.upgrades:
+		_last_upgrades = service.upgrades.duplicate()
+		_update_equipment()
+	if not shop.visible:
+		return
+	for kind in shop_buttons:
+		shop_buttons[kind].disabled = service.is_running() or service.upgrades[kind] > 0 or GameState.get_coins() < int(_rules.upgrade_prices[kind]) + int(_rules.supply_price)
+		shop_buttons[kind].text = "Куплено: " + shop_names[kind] if service.upgrades[kind] > 0 else "%s · %d монет" % [shop_names[kind], _rules.upgrade_prices[kind]]
+
+func _update_equipment() -> void:
+	room.get_node("Furniture").get_child(2).visible = service.upgrades.table > 0
+	table_colliders[2].collision_layer = 1 if service.upgrades.table > 0 else 0
+	extra_rack.visible = service.upgrades.rack > 0
+	extra_barrel.visible = service.upgrades.barrel > 0
+	extra_colliders[0].collision_layer = 1 if extra_rack.visible else 0
+	extra_colliders[1].collision_layer = 1 if extra_barrel.visible else 0
+	decor.visible = service.upgrades.decor > 0
+
+func _make_shop() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	shop = PanelContainer.new()
+	layer.add_child(shop)
+	shop.position = Vector2(420, 130)
+	shop.custom_minimum_size = Vector2(420, 0)
+	var list := VBoxContainer.new()
+	shop.add_child(list)
+	var title := Label.new()
+	title.text = "Подготовка таверны"
+	title.add_theme_font_size_override("font_size", 26)
+	list.add_child(title)
+	for kind in shop_names:
+		var button := Button.new()
+		button.text = "%s · %d монет" % [shop_names[kind], _rules.upgrade_prices[kind]]
+		button.pressed.connect(func(): service.buy_upgrade(kind))
+		list.add_child(button)
+		shop_buttons[kind] = button
+	open_button = Button.new()
+	open_button.text = "Открыть таверну"
+	open_button.pressed.connect(func(): PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN); service.start(); _toggle_shop(false))
+	list.add_child(open_button)
+	var close := Button.new()
+	close.text = "Назад"
+	close.pressed.connect(func(): _toggle_shop(false))
+	list.add_child(close)
+	shop.hide()
+	charge_meter = ProgressBar.new()
+	layer.add_child(charge_meter)
+	charge_meter.position = Vector2(540, 620)
+	charge_meter.size = Vector2(200, 14)
+	charge_meter.max_value = 1.0
+	charge_meter.show_percentage = false
+	charge_meter.hide()
+
+func _toggle_shop(show_shop: bool) -> void:
+	shop.visible = show_shop
+	_charge = -1.0
+	charge_meter.hide()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if show_shop else Input.MOUSE_MODE_CAPTURED
+	_refresh_upgrades()
+
+func _spawn_payment(id: int, seat: int, amount: int) -> void:
+	var coin := RigidBody3D.new()
+	coin.collision_layer = 4
+	coin.collision_mask = 1 | 8
+	coin.mass = 0.1
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.22
+	mesh.bottom_radius = 0.22
+	mesh.height = 0.09
+	var visual := MeshInstance3D.new()
+	visual.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("efbe52")
+	mat.metallic = 0.35
+	visual.material_override = mat
+	coin.add_child(visual)
+	var shape := CollisionShape3D.new()
+	var cylinder := CylinderShape3D.new()
+	cylinder.radius = 0.22
+	cylinder.height = 0.09
+	shape.shape = cylinder
+	coin.add_child(shape)
+	var label := Label3D.new()
+	label.text = str(amount)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position.y = 0.5
+	coin.add_child(label)
+	add_child(coin)
+	coin.position = guests[seat].position + Vector3(0,1.25,0.5)
+	coin.linear_velocity = Vector3(0,2.2,2.3)
+	coin.angular_velocity = Vector3(3,1,2)
+	coin_models[id] = coin
+
+func _collect_nearby() -> void:
+	for id in coin_models.keys():
+		var coin: RigidBody3D = coin_models[id]
+		if coin.position.y < -2.0:
+			coin.position = Vector3(0, 0.5, 2)
+			coin.linear_velocity = Vector3.ZERO
+		if coin.position.distance_to(player.position + Vector3.UP * 0.4) < 0.85:
+			if service.collect_payment(id):
+				coin.queue_free()
+				coin_models.erase(id)
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
