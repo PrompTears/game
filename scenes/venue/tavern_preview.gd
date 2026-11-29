@@ -32,9 +32,11 @@ var _nearest := -1
 var _dropped := -1
 var _paused := false
 var _rules: Dictionary
+var _last_items: Dictionary = {}
 
 func _ready() -> void:
-	get_viewport().msaa_3d = Viewport.MSAA_4X
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	PhaseManager.start_new_game()
 	PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
 	room = ROOM.instantiate()
@@ -67,7 +69,8 @@ func _ready() -> void:
 		var model = PERSON.new()
 		add_child(model)
 		model.setup(Color("b49ac7"))
-		model.position = entrance.position + Vector3(i * 0.85, 0, 0)
+		model.position = entrance.position + Vector3(0, 0, i * 0.85)
+		model.rotation.y = 0.0
 		queue_models.append(model)
 	escort_model = PERSON.new()
 	add_child(escort_model)
@@ -91,11 +94,11 @@ func _order_icon(parent: Node3D, height: float) -> void:
 
 func _make_player() -> void:
 	player = CharacterBody3D.new()
-	player.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	player.motion_mode = CharacterBody3D.MOTION_MODE_GROUNDED
 	player.collision_layer = 2
-	player.collision_mask = 1
+	player.collision_mask = 1 | 8
 	add_child(player)
-	player.position = Vector3(0, 0, 7.5)
+	player.position = Vector3(0, 0, 4.8)
 	var collision := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = RADIUS
@@ -123,16 +126,21 @@ func _make_colliders() -> void:
 	for wall in room.get_node("Room").get_children():
 		_box(wall.position, wall.scale, 8 if wall.name == "Floor" else 1)
 	# Exterior platform is walkable through the real doorway.
-	_box(Vector3(-9.85, 1.7, 13), Vector3(0.3, 3.4, 6.3))
-	_box(Vector3(9.85, 1.7, 13), Vector3(0.3, 3.4, 6.3))
-	_box(Vector3(0, 1.7, 15.85), Vector3(20, 3.4, 0.3))
+	_box(Vector3(-6.85, 1.7, 10.5), Vector3(0.3, 3.4, 7))
+	_box(Vector3(6.85, 1.7, 10.5), Vector3(0.3, 3.4, 7))
+	_box(Vector3(0, 1.7, 13.85), Vector3(14, 3.4, 0.3))
 	for table in room.get_node("Furniture").get_children():
 		var pos: Vector3 = table.position
 		_box(pos + Vector3(0, 0.5, 0), Vector3(2.5, 1.0, 1.33))
 	for path in ["Kitchen/Rack", "Kitchen/Barrel"]:
 		var pos: Vector3 = room.get_node(path).position
 		_box(pos + Vector3(0, 0.55, 0), Vector3(1.95, 1.1, 1.15))
-	_box(room.get_node("Kitchen/Counter").position + Vector3(0, 0.54, 0), Vector3(9, 1.08, 1.05))
+	var counter: Node3D = room.get_node("Kitchen/Counter")
+	_box(counter.position + Vector3(0, 0.54, 0), Vector3(8.1, 1.08, 1.05))
+	for part in ["LeftPost", "RightPost", "Header", "DoorPost"]:
+		var mesh: MeshInstance3D = counter.get_node(part)
+		# Soft meshes have unit scale; derive bounds from geometry.
+		_box(counter.position + mesh.position, mesh.mesh.get_aabb().size * mesh.scale.abs())
 
 func _make_stream() -> void:
 	stream = MeshInstance3D.new()
@@ -155,9 +163,9 @@ func _make_hud() -> void:
 	layer.add_child(panel)
 	panel.position = Vector2(16, 16)
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.18, 0.22, 0.21, 0.94)
+	style.bg_color = Color(1, 1, 1, 0.95)
 	style.border_color = Color("b9a587")
-	style.set_border_width_all(1)
+	style.set_border_width_all(0)
 	style.set_corner_radius_all(14)
 	style.content_margin_left = 16
 	style.content_margin_right = 16
@@ -165,7 +173,12 @@ func _make_hud() -> void:
 	style.content_margin_bottom = 12
 	panel.add_theme_stylebox_override("panel", style)
 	hud = Label.new()
-	hud.add_theme_font_size_override("font_size", 16)
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Ubuntu", "Ubuntu Sans", "DejaVu Sans"])
+	font.font_weight = 700
+	hud.add_theme_font_override("font", font)
+	hud.add_theme_font_size_override("font_size", 25)
+	hud.add_theme_color_override("font_color", Color("354743"))
 	panel.add_child(hud)
 	pause_label = Label.new()
 	layer.add_child(pause_label)
@@ -177,7 +190,16 @@ func _physics_process(delta: float) -> void:
 	if _paused:
 		return
 	var direction := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	player.velocity = camera_rig.move_direction(direction) * SPEED
+	var velocity: Vector3 = camera_rig.move_direction(direction) * SPEED
+	player.velocity.x = velocity.x
+	player.velocity.z = velocity.z
+	if player.is_on_floor():
+		if Input.is_action_just_pressed("jump"):
+			player.velocity.y = 5.2
+		else:
+			player.velocity.y = -0.1
+	else:
+		player.velocity.y -= 16.0 * delta
 	player.rotation.y = camera_rig.rotation.y
 	player.move_and_slide()
 	camera_rig.follow(delta)
@@ -192,7 +214,9 @@ func _find_target() -> void:
 	_dropped = -1
 	var best := REACH
 	for i in targets.size():
-		var distance := player.position.distance_to(targets[i].position)
+		var distance := Vector2(player.position.x - targets[i].position.x, player.position.z - targets[i].position.z).length()
+		if i >= 2 and i < SEAT_START:
+			distance = Vector2(player.position.x - targets[i].position.x, maxf(0.0, absf(player.position.z - targets[i].position.z) - 0.65)).length()
 		if distance <= best:
 			best = distance
 			_nearest = i
@@ -234,8 +258,9 @@ func _unhandled_input(event: InputEvent) -> void:
 func _update_escort(delta: float) -> void:
 	if not escort_model.visible:
 		return
-	if _trail.is_empty() or _trail.back().distance_to(player.position) > 0.3:
-		_trail.append(player.position)
+	var ground := Vector3(player.position.x, 0, player.position.z)
+	if _trail.is_empty() or _trail.back().distance_to(ground) > 0.3:
+		_trail.append(ground)
 	while _trail.size() > 1 and escort_model.position.distance_to(_trail[0]) < 0.15:
 		_trail.pop_front()
 	if not _trail.is_empty() and (_trail.size() > 4 or escort_model.position.distance_to(player.position) > 0.9):
@@ -269,7 +294,7 @@ func _slot_position(location: String, rack_index: int) -> Vector3:
 		return room.get_node("Kitchen/Rack").position + Vector3(-0.55 + (rack_index % 3) * 0.55, 1.22, -0.24 + floorf(rack_index / 3.0) * 0.48)
 	if location.begins_with("counter:"):
 		var i := int(location.get_slice(":", 1))
-		return Vector3(targets[2 + i].position.x, 1.22, -4.75)
+		return Vector3(targets[2 + i].position.x, 1.22, -2.6)
 	if location.begins_with("seat:"):
 		var i := int(location.get_slice(":", 1))
 		var center: Vector3 = room.get_node("Furniture").get_child(i / 2).position
@@ -295,7 +320,9 @@ func _sync_items(state: Dictionary) -> void:
 			if model.location != "floor":
 				model.release(player.global_position + Vector3.UP * 1.05, -player.global_basis.z)
 		else:
-			model.move_to_slot(where, _slot_position(where, rack_index), player.rotation.y if where == "hand" else 0.0)
+			var at := _slot_position(where, rack_index)
+			if model.location != where or model.position.distance_squared_to(at) > 0.000001:
+				model.move_to_slot(where, at, player.rotation.y if where == "hand" else 0.0)
 		if where == "rack":
 			rack_index += 1
 		var ratio := 0.0
@@ -309,7 +336,7 @@ func _prompt(state: Dictionary) -> void:
 		bubble.hide()
 		return
 	if _dropped >= 0 and item_models.has(_dropped):
-		bubble.show_prompt("E  ·  Поднять", item_models[_dropped].position + Vector3.UP * 0.55)
+		bubble.show_prompt("E", item_models[_dropped].position + Vector3.UP * 0.55)
 		return
 	if _nearest < 0:
 		bubble.hide()
@@ -321,7 +348,7 @@ func _prompt(state: Dictionary) -> void:
 	var pos: Vector3 = targets[_nearest].position
 	if _nearest == targets.size() - 1:
 		height = 2.2
-		if state.escort < 0 and hand < 0 and not state.queue.is_empty():
+		if state.escort < 0 and hand < 0 and not state.queue.is_empty() and service._has_free_seat():
 			action = "E  ·  Взять гостя"
 	elif _nearest == 0:
 		if hand < 0:
@@ -333,7 +360,7 @@ func _prompt(state: Dictionary) -> void:
 			action = "Розлив  ·  %.1f с" % state.pour_left
 		elif service.items.at("barrel") >= 0 and hand < 0:
 			action = "E  ·  Забрать пиво"
-		elif content == "empty":
+		elif content == "empty" and service.items.at("barrel") < 0 and GameState.get_coins() >= int(_rules.supply_price):
 			action = "E  ·  Налить (%d мон.)" % _rules.supply_price
 		height = 2.45
 	elif _nearest < SEAT_START:
@@ -346,12 +373,37 @@ func _prompt(state: Dictionary) -> void:
 		var seat := _nearest - SEAT_START
 		if state.escort >= 0 and state.tables[seat] < 0 and service.items.at("seat:%d" % seat) < 0:
 			action = "E  ·  Посадить" if escort_model.position.distance_to(player.position) <= 2.0 else "Подожди гостя"
-		elif hand < 0 and service.items.at("seat:%d" % seat) >= 0:
+		elif state.escort < 0 and hand < 0 and service.items.at("seat:%d" % seat) >= 0:
 			action = "E  ·  Убрать кружку"
-		elif content == "beer" and state.tables[seat] > 0:
+		elif content == "beer" and state.tables[seat] > 0 and service.items.at("seat:%d" % seat) < 0:
 			action = "E  ·  Подать пиво"
 		height = 1.05
-	bubble.show_prompt(action, pos + Vector3.UP * height)
+	# Pin to physical prop instead of the player's reach marker.
+	if _nearest == 0:
+		pos = room.get_node("Kitchen/Rack").position
+		height = 1.7
+	elif _nearest == 1:
+		pos = room.get_node("Kitchen/Barrel").position
+		height = 2.65
+	elif _nearest < SEAT_START:
+		height = 1.65
+	elif _nearest != targets.size() - 1:
+		pos = guests[_nearest - SEAT_START].position
+		height = 2.25 if state.tables[_nearest - SEAT_START] >= 0 else 0.95
+	bubble.show_prompt("E" if action.begins_with("E") else "", pos + Vector3.UP * height)
+	if bubble.visible:
+		# Do not draw a prompt over the player's capsule, even if the anchor is behind it.
+		var cam: Camera3D = camera_rig.camera
+		if cam.is_position_behind(bubble.position):
+			bubble.hide()
+		else:
+			var point := cam.unproject_position(bubble.position)
+			var feet := cam.unproject_position(player.position)
+			var head := cam.unproject_position(player.position + Vector3.UP * 1.75)
+			var span := absf(feet.y - head.y)
+			var rect := Rect2(Vector2(minf(feet.x, head.x) - span * 0.30, minf(feet.y, head.y) - 24), Vector2(absf(feet.x - head.x) + span * 0.60, span + 48))
+			if rect.has_point(point):
+				bubble.hide()
 
 func _refresh() -> void:
 	if service == null or hud == null or bubble == null:
@@ -365,11 +417,23 @@ func _refresh() -> void:
 		_trail.clear()
 		if escort_model.visible:
 			escort_model.position = entrance.position
-			_trail.append(player.position)
+			_trail.append(Vector3(player.position.x, 0, player.position.z))
 	for i in guests.size():
 		guests[i].visible = state.tables[i] >= 0
-	_sync_items(state)
-	hud.text = "Монеты: %d  •  Hype: %.0f / 100\nОчередь: %d  •  Места: %d/%d\nПродано: %d  •  Ушло: %d" % [GameState.get_coins(), GameState.get_hype(), state.queue.size(), guests.size() - state.tables.count(-1.0), guests.size(), state.served, state.lost]
+	if _last_items != state.items:
+		_sync_items(state)
+		_last_items = state.items
+	else:
+		if state.hand >= 0 and item_models.has(state.hand):
+			item_models[state.hand].global_position = _hand_position()
+			item_models[state.hand].global_rotation = Vector3(0, player.rotation.y, 0)
+		var barrel_id := service.items.at("barrel")
+		if barrel_id >= 0 and state.pour_left > 0.0:
+			item_models[barrel_id].display("empty", 1.0 - float(state.pour_left) / float(_rules.pour_seconds))
+		stream.visible = state.pour_left > 0.0
+	var value := "●  %d" % GameState.get_coins()
+	if hud.text != value:
+		hud.text = value
 	pause_label.visible = _paused
 	_prompt(state)
 

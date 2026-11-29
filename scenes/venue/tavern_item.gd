@@ -5,6 +5,8 @@ var location := ""
 var liquid: MeshInstance3D
 var foam: MeshInstance3D
 var shell: MeshInstance3D
+var _last_content := ""
+var _last_fill := -1.0
 
 func setup(id: int) -> void:
 	item_id = id
@@ -54,6 +56,10 @@ func _cylinder(radius: float, height: float, color: Color, y: float) -> MeshInst
 
 func display(content: String, fill: float = 0.0) -> void:
 	var ratio := 1.0 if content == "beer" else clampf(fill, 0, 1)
+	if _last_content == content and is_equal_approx(_last_fill, ratio):
+		return
+	_last_content = content
+	_last_fill = ratio
 	liquid.visible = ratio > 0
 	foam.visible = ratio > 0
 	liquid.scale.y = maxf(0.01, ratio)

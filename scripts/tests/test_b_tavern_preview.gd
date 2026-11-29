@@ -39,6 +39,12 @@ func _run() -> void:
 	var rig = scene.camera_rig
 	var player = scene.player
 	_check(rig.camera.is_current() and rig.camera.projection == Camera3D.PROJECTION_PERSPECTIVE, "perspective follow camera active")
+	Input.action_press("jump")
+	await _frames(8)
+	Input.action_release("jump")
+	_check(player.position.y > 0.2, "jump lifts player")
+	await _frames(65)
+	_check(player.is_on_floor() and absf(player.position.y) < 0.05, "jump lands on floor")
 	var start: Vector3 = player.position
 	Input.action_press("move_forward")
 	await _frames(20)
@@ -54,7 +60,7 @@ func _run() -> void:
 	rig.look_motion(Vector2(0, 100000))
 	_check(rig.pitch == rig.MIN_PITCH, "downward pitch clamps")
 	# Move against the west wall, looking east; camera should shorten instead of clipping.
-	player.position = Vector3(-9.30, 0, -0.35)
+	player.position = Vector3(-6.30, 0, -0.35)
 	rig.yaw = -PI / 2.0
 	rig.pitch = -0.32
 	await _frames(55)
@@ -62,10 +68,10 @@ func _run() -> void:
 	Input.action_press("move_back")
 	await _frames(45)
 	Input.action_release("move_back")
-	_check(player.position.x >= -9.55, "character cannot walk through wall")
+	_check(player.position.x >= -6.55, "character cannot walk through wall")
 	# Check every station is reachable from its marker and has a valid action index.
 	for i in scene.targets.size():
-		player.position = scene.targets[i].position
+		player.position = scene.targets[i].position + (Vector3(0, 0, 0.9) if i >= 2 and i < 5 else Vector3.ZERO)
 		await _frames(3)
 		_check(scene._nearest == i, "interaction target %d" % i)
 	# Interact at exterior queue and seat, then complete a full item cycle.
@@ -77,7 +83,7 @@ func _run() -> void:
 	await _frames(3)
 	_press_interact()
 	await _frames(3)
-	_check(scene.service.view().escort >= 0 and scene.entrance.position.z > 10.0, "exterior queue pickup")
+	_check(scene.service.view().escort >= 0 and scene.entrance.position.z > 7.0, "exterior queue pickup")
 	player.position = scene.targets[5].position
 	scene.escort_model.position = player.position
 	await _frames(3)
@@ -85,7 +91,7 @@ func _run() -> void:
 	await _frames(3)
 	_check(scene.service.view().tables[0] > 0, "seat guest")
 	for i in [0, 1, 1, 2, 2, 5]:
-		player.position = scene.targets[i].position
+		player.position = scene.targets[i].position + (Vector3(0, 0, 0.9) if i >= 2 and i < 5 else Vector3.ZERO)
 		await _frames(3)
 		if i == 1 and scene.service.view().pour_left > 0:
 			scene.service.advance(float(scene.service.rules().pour_seconds))
