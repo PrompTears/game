@@ -36,16 +36,19 @@ func _run() -> void:
 		quit(1)
 		return
 	await _frames(5)
-	_check(not scene.service.is_running(), "starts closed")
-	scene.player.position = Vector3(0.3, 0, -1.4)
+	_check(not scene.service.is_running() and scene.service.view().queue.is_empty() and scene.queue_models.all(func(m): return not m.visible), "starts closed without visible queue")
+	scene.player.position = scene.MANAGEMENT_POS + Vector3(0,0,0.9)
 	await _frames(3)
 	_press_interact()
 	await _frames(3)
-	_check(scene.shop.visible, "E opens shop at counter")
+	_check(scene.shop.visible, "E opens management desk")
 	scene.shop_buttons["table"].pressed.emit()
 	_check(scene.service.upgrades.table == 1 and scene.room.get_node("Furniture").get_child(2).visible, "purchase unlocks table visually")
 	scene.open_button.pressed.emit()
 	_check(scene.service.is_running() and not scene.shop.visible, "open button starts shift")
+	_press_interact()
+	await _frames(3)
+	_check(not scene.shop.visible, "management disabled during shift")
 	scene.service.progression = false
 	scene.service.stop()
 	scene.service.start()
@@ -72,7 +75,7 @@ func _run() -> void:
 	rig.look_motion(Vector2(300, -100000))
 	_check(rig.pitch == rig.MAX_PITCH and is_equal_approx(rig.rotation.y, old_yaw), "pitch clamps and yaw target does not snap")
 	await _frames(45)
-	_check(absf(angle_difference(rig.rotation.y, rig.yaw)) < 0.02 and absf(angle_difference(player.rotation.y, rig.yaw)) < 0.02, "camera and character smoothly align with look direction")
+	_check(absf(angle_difference(rig.rotation.y, rig.yaw)) < 0.02 and absf(angle_difference(player.rotation.y, PI)) < 0.02, "camera orbits independently while idle")
 	rig.look_motion(Vector2(0, 100000))
 	_check(rig.pitch == rig.MIN_PITCH, "downward pitch clamps")
 	# Move against the west wall, looking east; camera should shorten instead of clipping.
@@ -93,7 +96,7 @@ func _run() -> void:
 	Input.action_press("move_right")
 	await _frames(20)
 	Input.action_release("move_right")
-	_check(player.position.x > 0.5 and absf(angle_difference(player.rotation.y, 0.0)) < 0.01, "strafe does not rotate character")
+	_check(player.position.x > 0.5 and absf(angle_difference(player.rotation.y, -PI/2.0)) < 0.03 and absf(angle_difference(rig.rotation.y, 0.0)) < 0.02, "side movement turns body without rotating camera")
 	# Jump over the counter from the hall toward the work zone.
 	player.position = Vector3(-2.1,0,-1.35)
 	player.reset_physics_interpolation()
@@ -108,7 +111,7 @@ func _run() -> void:
 	_check(player.position.z < -3.3 and player.is_on_floor(), "jump crosses counter")
 	# Geometry checks are independent of whether a contextual action is available.
 	for i in scene.targets.size():
-		player.position = scene.targets[i].position + (Vector3(0, 0, 0.9) if i >= 2 and i < 5 else Vector3.ZERO)
+		player.position = (scene.RECEPTION_POS + Vector3(0,0,0.9)) if i == scene.targets.size()-1 else scene.targets[i].position + (Vector3(0, 0, 0.9) if i >= 2 and i < 5 else Vector3.ZERO)
 		await _frames(3)
 		_check(scene._target_distance(i) <= scene.REACH, "reachable target %d" % i)
 	# Wrong side of the rack/barrel and across the counter.
@@ -128,17 +131,18 @@ func _run() -> void:
 	root.get_node("PhaseManager").start_new_game()
 	scene.service.start()
 	var coins: int = state.get_coins()
-	player.position = scene.entrance.position
+	player.position = scene.RECEPTION_POS + Vector3(0,0,0.9)
 	await _frames(3)
 	_press_interact()
 	await _frames(3)
-	_check(scene.service.view().escort >= 0 and scene.entrance.position.z > 7.0, "exterior queue pickup")
-	player.position = scene.targets[5].position
-	scene.escort_model.position = player.position
-	await _frames(3)
-	_press_interact()
-	await _frames(3)
-	_check(scene.service.view().tables[0] > 0, "seat guest")
+	_check(scene.reception_menu.visible and scene.service.view().escort < 0, "reception opens seat selection")
+	scene.reception_buttons[0].pressed.emit()
+	_check(scene.service.view().walking.has(0) and scene.service.view().tables[0] < 0 and not scene.reception_menu.visible, "seat reserved, guest not teleported")
+	_check(not scene.service.seat_available(0), "reserved seat unavailable")
+	player.position = Vector3(0,0,3)
+	await _frames(330)
+	_check(scene.service.view().tables[0] > 0 and scene.arrivals.is_empty(), "guest walks independently and starts order on arrival")
+	_check(scene.guests[0]._variant == 0, "guest appearance preserved")
 	# Check radial chair access from front, back, and lateral side.
 	var chair: Vector3 = scene.guests[0].position
 	for offset in [Vector3(0,0,1.1), Vector3(0,0,-1.1), Vector3(-1.1,0,0)]:
@@ -282,20 +286,6 @@ func _run() -> void:
 	_check(not scene.service.seat_broken(0), "full hold repairs furniture")
 	e.pressed = false
 	scene._unhandled_input(e)
-	# Style presets are visual only and can be toggled without losing state.
-	var before_style: Dictionary = scene.service.view()
-	var before_player: Vector3 = player.position
-	var before_height: float = scene.player_model._body.mesh.height
-	var head: MeshInstance3D = scene.player_model._parts[0].node
-	var smooth_mesh: Mesh = head.mesh
-	var key := InputEventKey.new()
-	key.physical_keycode = KEY_F2
-	key.pressed = true
-	scene._unhandled_input(key)
-	_check(scene.polygonal_style and head.mesh != smooth_mesh, "F2 switches to actual faceted geometry")
-	_check(scene.service.view() == before_style and player.position == before_player and scene.player_model._body.mesh.height == before_height, "style switch preserves gameplay and dimensions")
-	scene._unhandled_input(key)
-	_check(not scene.polygonal_style and head.mesh == smooth_mesh, "switch back reuses cached soft geometry")
 	scene.queue_free()
 	await process_frame
 	print("B-PREVIEW: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)

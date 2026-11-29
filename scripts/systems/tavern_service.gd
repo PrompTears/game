@@ -17,6 +17,7 @@ var _tables: Array[float] = [] # -1 = empty; otherwise seconds of patience
 var _arrival_left := 0.0
 var _queue: Array[int] = []
 var _escort := -1
+var _walking: Dictionary = {} # seat -> guest id, reserved until arrival
 var _next_id := 0
 var _occupants: Array[int] = []
 var _pour_left := 0.0
@@ -128,6 +129,7 @@ func start() -> void:
 	_queue.clear()
 	_occupants.fill(-1)
 	_escort = -1
+	_walking.clear()
 	_next_id = 0
 	for i in mini(int(_rules.initial_guests), int(_rules.queue_capacity)):
 		_enqueue()
@@ -160,6 +162,7 @@ func stop() -> void:
 	_running = false
 	_queue.clear()
 	_escort = -1
+	_walking.clear()
 	_occupants.fill(-1)
 	_tables.fill(-1.0)
 	_pour_left = 0.0
@@ -174,7 +177,7 @@ func rules() -> Dictionary:
 	return _rules.duplicate(true)
 
 func view() -> Dictionary:
-	return {"tables": _tables.duplicate(), "queue": _queue.duplicate(), "escort": _escort, "occupants": _occupants.duplicate(), "pour_left": _pour_left,
+	return {"tables": _tables.duplicate(), "queue": _queue.duplicate(), "escort": _escort, "walking": _walking.duplicate(), "occupants": _occupants.duplicate(), "pour_left": _pour_left,
 		"irritation": _irritation.duplicate(), "queue_wait": _queue_wait.duplicate(), "strength": _strength.duplicate(), "broken_chairs": _broken_chairs.duplicate(), "broken_tables": _broken_tables.duplicate(), "drinking": _drinking.duplicate(), "items": items.snapshot(), "hand": items.hand(), "served": _served, "lost": _lost,
 		"drink_duration": _drink_duration.duplicate(), "rich_next": _rich_next.duplicate(), "running": _running, "rich": _rich.duplicate(), "second_pour": _second_pour, "closing": _closing, "shift_left": _shift_left}
 
@@ -187,7 +190,7 @@ func _enqueue() -> void:
 		_next_id += 1
 
 func can_pick_guest() -> bool:
-	return _running and _escort < 0 and items.hand() < 0 and not _queue.is_empty() and _has_free_seat()
+	return _running and not _closing and _escort < 0 and items.hand() < 0 and not _queue.is_empty() and _has_free_seat()
 
 func pick_guest() -> bool:
 	if not can_pick_guest():
@@ -197,7 +200,7 @@ func pick_guest() -> bool:
 	return true
 
 func can_seat_guest(seat: int) -> bool:
-	return _running and _escort >= 0 and seat >= 0 and seat < _tables.size() and seat_unlocked(seat) and not seat_broken(seat) and _tables[seat] == -1.0 and items.at("seat:%d" % seat) < 0
+	return _running and _escort >= 0 and seat >= 0 and seat < _tables.size() and seat_available(seat) and _tables[seat] == -1.0 and items.at("seat:%d" % seat) < 0
 
 func seat_guest(seat: int) -> bool:
 	if not can_seat_guest(seat):
@@ -210,9 +213,38 @@ func seat_guest(seat: int) -> bool:
 	changed.emit()
 	return true
 
+func seat_available(seat: int) -> bool:
+	return seat >= 0 and seat < _tables.size() and seat_unlocked(seat) and not seat_broken(seat) and not _walking.has(seat) and _tables[seat] < 0.0 and items.at("seat:%d" % seat) < 0
+
+## Reserve directly at the reception. Order clock starts only upon arrival.
+func dispatch_guest(seat: int, expected_id: int) -> bool:
+	if not can_pick_guest() or _queue[0] != expected_id or not seat_available(seat):
+		return false
+	_walking[seat] = _queue.pop_front()
+	_queue_wait.erase(expected_id)
+	changed.emit()
+	return true
+
+func arrive_guest(seat: int, id: int) -> bool:
+	if not _running or _walking.get(seat, -1) != id:
+		return false
+	_walking.erase(seat)
+	if not seat_available(seat):
+		_strength.erase(id)
+		_rich.erase(id)
+		_lost += 1
+		_state.set_hype(_state.get_hype() - float(_rules.hype_lost))
+		changed.emit()
+		return false
+	_occupants[seat] = id
+	_irritation[id] = 0.0
+	_tables[seat] = float(_rules.patience_seconds)
+	changed.emit()
+	return true
+
 func _has_free_seat() -> bool:
 	for i in _tables.size():
-		if _tables[i] < 0.0 and seat_unlocked(i) and not seat_broken(i) and items.at("seat:%d" % i) < 0:
+		if seat_available(i):
 			return true
 	return false
 
@@ -220,7 +252,7 @@ func seat_broken(seat: int) -> bool:
 	return _broken_chairs.has(seat) or _broken_tables.has(seat / 2)
 
 func can_repair(seat: int) -> bool:
-	return (_running or progression) and seat >= 0 and seat < _tables.size() and seat_broken(seat) and _escort < 0 and items.hand() < 0 and _tables[seat] < 0 and items.at("seat:%d" % seat) < 0
+	return (_running or progression) and seat >= 0 and seat < _tables.size() and seat_broken(seat) and not _walking.has(seat) and _escort < 0 and items.hand() < 0 and _tables[seat] < 0 and items.at("seat:%d" % seat) < 0
 
 func cancel_repair() -> void:
 	_repair_seat = -1
@@ -503,5 +535,5 @@ func advance(seconds: float) -> void:
 			_shift_left = maxf(0.0, _shift_left - step)
 		remaining = maxf(0.0, remaining - step)
 	changed.emit()
-	if progression and _closing and _escort < 0 and _occupants.count(-1) == _occupants.size():
+	if progression and _closing and _escort < 0 and _walking.is_empty() and _occupants.count(-1) == _occupants.size():
 		prepare()

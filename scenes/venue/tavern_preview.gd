@@ -64,8 +64,12 @@ var _last_upgrades: Dictionary = {}
 var _shop_marker: Label3D
 var charge_meter: ProgressBar
 var second_stream: MeshInstance3D
-var polygonal_style := false
-var _style_label: Label
+const RECEPTION_POS := Vector3(-2.25,0,8.0)
+const MANAGEMENT_POS := Vector3(3.8,0,4.8)
+var reception_menu: PanelContainer
+var reception_buttons: Array[Button] = []
+var _selected_guest := -1
+var arrivals: Dictionary = {}
 const EXTRA_RACK_POS := Vector3(-5.65, 0, -5.6)
 const EXTRA_BARREL_POS := Vector3(2.5, 0, -5.6)
 
@@ -144,34 +148,135 @@ func _ready() -> void:
 	EventBus.hype_changed.connect(func(_value: float): _refresh())
 	_make_upgrades()
 	_make_shop()
+	_make_desks()
+	_make_reception_menu()
 	service.payment_spawned.connect(_spawn_payment)
 	service.tip_awarded.connect(_show_tip)
-	room.register_style_props(room)
-	_make_style_label()
-	set_polygonal_style(false)
 	service.prepare()
 
-func _make_style_label() -> void:
+func _desk_distance(pos: Vector3) -> float:
+	if player.position.y > 1.15:
+		return INF
+	return Vector2(player.position.x-pos.x,player.position.z-pos.z).length()
+
+func _desk_reachable(pos: Vector3) -> bool:
+	return _desk_distance(pos) <= REACH
+
+func _make_desks() -> void:
+	for data in [[RECEPTION_POS,"Регистрация",Color("8e694e")],[MANAGEMENT_POS,"Управление",Color("527e72")]]:
+		var desk := Node3D.new()
+		room.add_child(desk)
+		desk.position = data[0]
+		for entry in [[Vector3(0,0.43,0),Vector3(1.35,0.86,0.65),data[2]],[Vector3(0,0.91,0),Vector3(1.49,0.12,0.77),Color("b99267")],[Vector3(0,1.01,0),Vector3(0.40,0.055,0.31),Color("eee1c3")]]:
+			var part := MeshInstance3D.new()
+			part.mesh = preload("res://scenes/venue/soft_geometry.gd").rounded_box(entry[1],0.07)
+			part.position = entry[0]
+			part.material_override = preload("res://scenes/venue/tavern_style_meshes.gd").material(entry[2],false)
+			desk.add_child(part)
+		_box(desk.position+Vector3.UP*0.48,Vector3(1.49,0.96,0.77))
+		if data[1] == "Регистрация":
+			var label := Label3D.new()
+			label.text = data[1]
+			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			label.font_size = 38
+			label.position.y = 1.9
+			desk.add_child(label)
+
+func _make_reception_menu() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	_style_label = Label.new()
-	layer.add_child(_style_label)
-	_style_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_style_label.offset_left = -240
-	_style_label.offset_right = -16
-	_style_label.offset_top = 12
-	_style_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_style_label.add_theme_font_size_override("font_size", 15)
-	_style_label.add_theme_color_override("font_color", Color("f7f2e4"))
-	_style_label.add_theme_constant_override("outline_size", 5)
+	reception_menu = PanelContainer.new()
+	layer.add_child(reception_menu)
+	reception_menu.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	reception_menu.offset_left = -180
+	reception_menu.offset_right = 180
+	reception_menu.offset_top = -180
+	var list := VBoxContainer.new()
+	reception_menu.add_child(list)
+	var title := Label.new()
+	title.text = "Регистрация · выбери место"
+	list.add_child(title)
+	for i in guests.size():
+		var button := Button.new()
+		button.pressed.connect(_dispatch_to.bind(i))
+		list.add_child(button)
+		reception_buttons.append(button)
+	var cancel := Button.new()
+	cancel.text = "Отмена"
+	cancel.pressed.connect(_close_reception)
+	list.add_child(cancel)
+	reception_menu.hide()
 
-func set_polygonal_style(value: bool) -> void:
-	polygonal_style = value
-	room.set_polygonal(value)
-	for person in get_tree().get_nodes_in_group("tavern_person_visual"):
-		if is_ancestor_of(person):
-			person.set_polygonal(value)
-	_style_label.text = "F2 · Low-poly" if value else "F2 · Пластилин"
+func _open_reception() -> void:
+	if not service.can_pick_guest() or not _desk_reachable(RECEPTION_POS):
+		return
+	_selected_guest = service.view().queue[0]
+	reception_menu.show()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_refresh_reception(service.view())
+
+func _close_reception() -> void:
+	if reception_menu.visible:
+		reception_menu.hide()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_selected_guest = -1
+
+func _refresh_reception(state: Dictionary) -> void:
+	if reception_menu == null or not reception_menu.visible:
+		return
+	if not service.can_pick_guest() or state.queue.is_empty() or state.queue[0] != _selected_guest:
+		_close_reception()
+		return
+	for i in reception_buttons.size():
+		var free := service.seat_available(i)
+		reception_buttons[i].text = "Стол %d · место %d%s" % [i/2+1,i%2+1,"" if free else " · недоступно"]
+		reception_buttons[i].disabled = not free
+
+func _dispatch_to(seat: int) -> void:
+	var state := service.view()
+	var id := _selected_guest
+	var front := _front_queue_model()
+	if front == null or not _desk_reachable(RECEPTION_POS) or id < 0:
+		_close_reception()
+		return
+	var origin: Vector3 = front.position
+	if not service.dispatch_guest(seat,id):
+		return
+	_close_reception()
+	var model = PERSON.new()
+	add_child(model)
+	model.setup(Color("b49ac7"),false,_ratio(state,id),float(_rules.guest_height))
+	model.set_variant(id)
+	model.set_rich(state.rich.get(id,false))
+	model.position = origin
+	model.reset_physics_interpolation()
+	var approach: Vector3 = targets[SEAT_START+seat].position
+	var chair: Vector3 = guests[seat].position
+	# Center aisle and table-side approach, avoiding the table footprints.
+	arrivals[seat] = {"node":model,"id":id,"path":[Vector3(0,0,approach.z),approach,chair]}
+
+func _walk_model(model: Node3D, goal: Vector3, speed: float, delta: float) -> void:
+	var offset := goal-model.position
+	var moving := offset.length() > 0.015
+	if moving:
+		model.rotation.y = lerp_angle(model.rotation.y,atan2(-offset.x,-offset.z),1.0-exp(-14.0*delta))
+		model.position = model.position.move_toward(goal,speed*delta)
+	model.animate_motion(delta,speed if moving else 0.0)
+
+func _update_arrivals(delta: float) -> void:
+	for seat in arrivals.keys():
+		var entry: Dictionary = arrivals[seat]
+		var model: Node3D = entry.node
+		var path: Array = entry.path
+		_walk_model(model,path[0],3.0,delta)
+		if model.position.distance_to(path[0]) < 0.025:
+			path.pop_front()
+		if path.is_empty():
+			arrivals.erase(seat)
+			if not service.arrive_guest(seat,entry.id):
+				departures.append({"node":model,"path":[targets[SEAT_START+seat].position,Vector3(0,0,targets[SEAT_START+seat].position.z),Vector3(0,0,7.8),Vector3(-2.5,0,12.8)]})
+			else:
+				model.queue_free()
 
 func _ratio(state: Dictionary, id: int) -> float:
 	return 1.0 if state.strength.get(id, false) else float(_rules.weak_height_ratio)
@@ -201,6 +306,7 @@ func _sync_queue(state: Dictionary) -> void:
 			queue_models[i].reset_physics_interpolation()
 			queue_models[i].set_size_ratio(_ratio(state, id))
 			queue_models[i].set_rich(state.rich.get(id, false))
+			queue_models[i].set_variant(id)
 		queue_goals[i] = goal
 		queue_models[i].show()
 		queue_bubbles[i].position.y = queue_models[i].body_top + 0.36
@@ -209,7 +315,7 @@ func _sync_queue(state: Dictionary) -> void:
 func _update_queue(delta: float) -> void:
 	for i in queue_ids.size():
 		if queue_ids[i] >= 0:
-			queue_models[i].position = queue_models[i].position.move_toward(queue_goals[i], float(_rules.queue_move_speed) * delta)
+			_walk_model(queue_models[i], queue_goals[i], float(_rules.queue_move_speed), delta)
 
 func _depart_queue(id: int) -> void:
 	var i := queue_ids.find(id)
@@ -218,8 +324,8 @@ func _depart_queue(id: int) -> void:
 	var model = PERSON.new()
 	add_child(model)
 	model.setup(Color("b49ac7"), false, queue_models[i].body_top / float(_rules.guest_height), float(_rules.guest_height))
-	model.set_polygonal(polygonal_style)
 	model.set_rich(queue_models[i]._rich)
+	model.set_variant(id)
 	model.position = queue_models[i].position
 	model.reset_physics_interpolation()
 	departures.append({"node": model, "path": [model.position + Vector3(-1.5, 0, 0), Vector3(-2.5, 0, 12.8)]})
@@ -273,6 +379,13 @@ func _progress_icon(parent: Node3D, height: float) -> MeshInstance3D:
 	return icon
 
 func _reset_views() -> void:
+	if reception_menu != null:
+		_close_reception()
+	for entry in arrivals.values():
+		entry.node.queue_free()
+	arrivals.clear()
+	for model in queue_models:
+		model.hide()
 	_cancel_repair()
 	for i in _tip_labels.size():
 		_tip_labels[i].hide()
@@ -301,14 +414,14 @@ func _throw_dish(seat: int, id: int) -> void:
 	# Launch from the guest's table, toward the free aisle, never from the player.
 	model.release(origin, Vector3(0.35 if origin.x < 0.0 else -0.35, 0, 1).normalized())
 
-func _depart_guest(seat: int, _id: int) -> void:
+func _depart_guest(seat: int, id: int) -> void:
 	_tip_left[seat] = 0.0
 	_tip_labels[seat].hide()
 	var model = PERSON.new()
 	add_child(model)
 	model.setup(Color("b49ac7"), false, (guests[seat].body_top - 0.48) / float(_rules.guest_height), float(_rules.guest_height))
-	model.set_polygonal(polygonal_style)
 	model.set_rich(guests[seat]._rich)
+	model.set_variant(id)
 	model.position = guests[seat].position
 	model.reset_physics_interpolation()
 	var approach: Vector3 = targets[SEAT_START + seat].position
@@ -319,7 +432,7 @@ func _update_departures(delta: float) -> void:
 		var entry := departures[i]
 		var model: Node3D = entry.node
 		var path: Array = entry.path
-		model.position = model.position.move_toward(path[0], 3.0 * delta)
+		_walk_model(model, path[0], 3.0, delta)
 		if model.position.distance_to(path[0]) < 0.02:
 			path.pop_front()
 		if path.is_empty():
@@ -424,6 +537,12 @@ func _make_hud() -> void:
 func _physics_process(delta: float) -> void:
 	if _paused or (shop != null and shop.visible):
 		return
+	if reception_menu != null and reception_menu.visible:
+		_update_queue(delta)
+		_update_arrivals(delta)
+		_update_departures(delta)
+		service.advance(delta)
+		return
 	if _charge >= 0.0:
 		if service.items.hand() < 0:
 			_charge = -1.0
@@ -435,11 +554,13 @@ func _physics_process(delta: float) -> void:
 	for model in item_models.values():
 		if model.location == "floor" and model.position.y < -2.0:
 			model.release(Vector3(0, 0.5, 2), Vector3.ZERO, 0.0)
-	_shop_near = player.position.distance_to(Vector3(0.3, 0, -1.4)) < 2.0
+	_shop_near = _desk_reachable(MANAGEMENT_POS)
 	if _paused:
 		return
 	var direction := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	player.rotation.y = lerp_angle(player.rotation.y, camera_rig.yaw, 1.0 - exp(-camera_rig.TURN_RATE * delta))
+	var move: Vector3 = camera_rig.move_direction(direction)
+	if move.length_squared() > 0.001:
+		player.rotation.y = lerp_angle(player.rotation.y, atan2(-move.x,-move.z), 1.0-exp(-15.0*delta))
 	var velocity: Vector3 = camera_rig.move_direction(direction) * SPEED
 	player.velocity.x = velocity.x
 	player.velocity.z = velocity.z
@@ -452,9 +573,15 @@ func _physics_process(delta: float) -> void:
 		player.velocity.y -= 16.0 * delta
 	player.move_and_slide()
 	player_model.update_contact_shadow(player.is_on_floor())
+	player_model.animate_motion(delta, Vector2(player.get_real_velocity().x,player.get_real_velocity().z).length())
 	player_model.visible = camera_rig.distance_to_player() > 0.70
 	_update_queue(delta)
+	_update_arrivals(delta)
 	_update_escort(delta)
+	var guest_state := service.view()
+	for i in guests.size():
+		if guests[i].visible:
+			guests[i].animate_motion(delta,0.0,guest_state.drinking[i])
 	_update_departures(delta)
 	_find_target()
 	_update_repair(delta)
@@ -498,9 +625,7 @@ func _target_distance(index: int) -> float:
 	elif index == targets.size() - 1:
 		if pos.z < 7.0:
 			return INF
-		var front := _front_queue_model()
-		if front != null:
-			point = front.position
+		return _desk_distance(RECEPTION_POS)
 	else:
 		# Seat interaction is radial around the chair, not a single approach marker.
 		point = guests[index - SEAT_START].position
@@ -540,9 +665,9 @@ func _find_target() -> void:
 			_dropped = id
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F2:
-		set_polygonal_style(not polygonal_style)
-		get_viewport().set_input_as_handled()
+	if reception_menu != null and reception_menu.visible:
+		if event.is_action_pressed("pause"):
+			_close_reception()
 		return
 	if shop != null and shop.visible:
 		if event.is_action_pressed("pause"):
@@ -605,7 +730,7 @@ func _update_escort(delta: float) -> void:
 
 func _interact() -> void:
 	_charge = -1.0
-	if not service.is_running() and player.position.distance_to(Vector3(0.3, 0, -1.4)) < 2.0:
+	if not service.is_running() and _desk_reachable(MANAGEMENT_POS):
 		_toggle_shop(true)
 		return
 	if service.is_running() and service.upgrades.barrel > 0 and _extra_distance(EXTRA_BARREL_POS) < 1.5 and service.can_barrel_action(1):
@@ -617,10 +742,7 @@ func _interact() -> void:
 	if _dropped >= 0:
 		service.pick_dropped(_dropped)
 	elif _nearest == targets.size() - 1:
-		var front := _front_queue_model()
-		if front != null:
-			_pickup_origin = front.position
-			service.pick_guest()
+		_open_reception()
 	elif _nearest == 0:
 		service.rack_action()
 	elif _nearest == 1:
@@ -715,7 +837,7 @@ func _sync_items(state: Dictionary) -> void:
 func _prompt(state: Dictionary) -> void:
 	bubble.set_progress(0.0)
 	if not service.is_running() and _shop_near:
-		bubble.show_prompt("E", Vector3(0.3, 1.65, -2.6))
+		bubble.show_prompt("E", MANAGEMENT_POS + Vector3.UP*1.6)
 		return
 	if service.is_running() and service.upgrades.barrel > 0 and _extra_distance(EXTRA_BARREL_POS) < 1.5 and service.can_barrel_action(1):
 		bubble.show_prompt("E", EXTRA_BARREL_POS + Vector3.UP * 2.65)
@@ -741,10 +863,8 @@ func _prompt(state: Dictionary) -> void:
 			pos = room.get_node("Kitchen/Barrel").position
 			height = 2.65
 		elif _nearest == targets.size() - 1:
-			var front := _front_queue_model()
-			if front != null:
-				pos = front.position
-				height = front.body_top + 0.96
+			pos = RECEPTION_POS
+			height = 1.6
 		elif _nearest >= SEAT_START:
 			pos = guests[_nearest - SEAT_START].position
 			height = guests[_nearest - SEAT_START].body_top + 0.96 if state.tables[_nearest - SEAT_START] >= 0 else 1.0
@@ -770,6 +890,7 @@ func _refresh() -> void:
 	if not state.running and PhaseManager.Phase.TAVERN == GameState.get_current_phase():
 		PhaseManager.go_to_phase(PhaseManager.Phase.PREP)
 	_sync_queue(state)
+	_refresh_reception(state)
 	if state.escort != _last_escort:
 		_last_escort = state.escort
 		escort_model.visible = state.escort >= 0
@@ -777,6 +898,7 @@ func _refresh() -> void:
 		if escort_model.visible:
 			escort_model.set_size_ratio(_ratio(state, state.escort))
 			escort_model.set_rich(state.rich.get(state.escort, false))
+			escort_model.set_variant(state.escort)
 			escort_model.position = _pickup_origin
 			escort_model.reset_physics_interpolation()
 			_trail.append(Vector3(player.position.x, 0, player.position.z))
@@ -787,6 +909,7 @@ func _refresh() -> void:
 		if guests[i].visible:
 			guests[i].set_size_ratio(_ratio(state, state.occupants[i]))
 			guests[i].set_rich(state.rich.get(state.occupants[i], false))
+			guests[i].set_variant(state.occupants[i])
 			guest_bubbles[i].position.y = guests[i].body_top + 0.36
 			var ratio: float = 1.0 - state.tables[i] / float(state.drink_duration.get(i, _rules.drink_seconds)) if state.drinking[i] else state.irritation[state.occupants[i]]
 			guest_bubbles[i].update_status("drink" if state.drinking[i] else "order", ratio)
@@ -835,7 +958,7 @@ func _make_upgrades() -> void:
 	_shop_marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_shop_marker.font_size = 38
 	room.add_child(_shop_marker)
-	_shop_marker.position = Vector3(0.3, 2.1, -2.6)
+	_shop_marker.position = MANAGEMENT_POS + Vector3.UP*1.9
 	decor = Node3D.new()
 	room.add_child(decor)
 	for x in [-5.8, 5.8]:

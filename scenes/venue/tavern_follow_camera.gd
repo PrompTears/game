@@ -63,8 +63,8 @@ func follow(delta: float) -> void:
 	global_position.x = desired.x
 	global_position.z = desired.z
 	global_position.y = lerpf(global_position.y, desired.y, 1.0 - exp(-FOLLOW_RATE * delta))
-	rotation.y = pose.basis.get_euler().y
+	rotation.y = lerp_angle(rotation.y, yaw, 1.0 - exp(-TURN_RATE * delta))
 	arm.rotation.x = lerpf(arm.rotation.x, pitch, 1.0 - exp(-TURN_RATE * delta))
 
 func move_direction(input: Vector2) -> Vector3:
-	return Basis(Vector3.UP, target.rotation.y if is_instance_valid(target) else yaw) * Vector3(input.x, 0.0, input.y)
+	return Basis(Vector3.UP, yaw) * Vector3(input.x, 0.0, input.y)

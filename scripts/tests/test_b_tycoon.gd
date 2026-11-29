@@ -70,5 +70,16 @@ func _run() -> void:
 	check(not empty_shop.buy_upgrade("table"), "cannot buy with no money")
 	state.add_coins(int(rules.upgrade_prices.table))
 	check(not empty_shop.buy_upgrade("table") and not empty_shop.seat_unlocked(4), "purchase preserves one beer supply cost")
+	var dispatch := SERVICE.new(state, 6)
+	dispatch.progression = true
+	dispatch.start()
+	var front: int = dispatch.view().queue[0]
+	check(not dispatch.dispatch_guest(4,front) and not dispatch.dispatch_guest(0,front+1), "reject locked seat and stale guest")
+	check(dispatch.dispatch_guest(0,front) and not dispatch.seat_available(0), "reserve seat directly")
+	check(dispatch.view().tables[0] < 0 and dispatch.view().escort < 0, "no order timer or escort during walk")
+	dispatch.advance(5.0)
+	check(dispatch.view().tables[0] < 0 and dispatch.view().walking[0] == front, "reservation persists")
+	check(not dispatch.arrive_guest(0,front+1) and dispatch.arrive_guest(0,front), "only assigned guest can arrive")
+	check(dispatch.view().tables[0] == float(rules.patience_seconds), "arrival begins fresh order")
 	print("B-TYCOON: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)
 	quit(0 if failures == 0 else 1)
