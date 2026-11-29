@@ -47,9 +47,12 @@ func get_hype() -> float:
 func get_heat() -> float:
 	return heat
 
-## Все квоки. Возвращает копию массива (элементы — те же ресурсы).
+## Независимые снимки квоков: менять состояние можно только через GameState.
 func get_quoks() -> Array[QuokData]:
-	return quoks.duplicate()
+	var copies: Array[QuokData] = []
+	for quok in quoks:
+		copies.append(QuokData.from_dict(quok.to_dict()))
+	return copies
 
 ## Активные баффы. Заглушка M0: всегда пусто. TODO(M4): бафф-блюда и кабаре.
 func get_buffs() -> Array:
@@ -58,7 +61,7 @@ func get_buffs() -> Array:
 # --- Монеты -------------------------------------------------------------------
 
 func add_coins(amount: int) -> void:
-	if amount == 0:
+	if amount <= 0 or amount > MAX_SAVE_INT - coins:
 		return
 	coins += amount
 	EventBus.resources_changed.emit()
@@ -74,9 +77,12 @@ func spend_coins(amount: int) -> bool:
 # --- Ингредиенты ----------------------------------------------------------------
 
 func add_ingredients(id: String, count: int) -> void:
-	if count <= 0:
+	if id.strip_edges().is_empty() or count <= 0:
 		return
-	ingredients[id] = int(ingredients.get(id, 0)) + count
+	var have := int(ingredients.get(id, 0))
+	if count > MAX_SAVE_INT - have:
+		return
+	ingredients[id] = have + count
 	EventBus.resources_changed.emit()
 
 ## False, если ингредиента нет или его не хватает. При обнулении запись удаляется.
@@ -95,18 +101,22 @@ func spend_ingredients(id: String, count: int) -> bool:
 # --- Слава, Hype, Heat -----------------------------------------------------------
 
 func add_fame(amount: int) -> void:
-	if amount == 0:
+	if amount == 0 or amount > MAX_SAVE_INT - fame:
 		return
-	fame += amount
+	fame = maxi(0, fame + amount)
 	EventBus.resources_changed.emit()
 
 ## Hype с клэмпом 0..100. Эмитит EventBus.hype_changed.
 func set_hype(v: float) -> void:
+	if not is_finite(v):
+		return
 	hype = clampf(v, 0.0, 100.0)
 	EventBus.hype_changed.emit(hype)
 
 ## Heat с клэмпом 0..100. Эмитит EventBus.heat_changed.
 func set_heat(v: float) -> void:
+	if not is_finite(v):
+		return
 	heat = clampf(v, 0.0, 100.0)
 	EventBus.heat_changed.emit(heat)
 
@@ -115,14 +125,20 @@ func set_heat(v: float) -> void:
 ## Добавляет квок. Из «сигналов M0» подходящего нет отдельного,
 ## поэтому эмитится EventBus.quok_captured (см. docs/DECISIONS.md).
 func add_quok(quok: QuokData) -> void:
-	quoks.append(quok)
-	EventBus.quok_captured.emit(quok)
+	if quok == null or not _valid_quok(quok.to_dict()):
+		return
+	for existing in quoks:
+		if existing.id == quok.id:
+			return
+	quoks.append(QuokData.from_dict(quok.to_dict()))
+	EventBus.quok_captured.emit(QuokData.from_dict(quok.to_dict()))
 
-## Удаляет квок по id (QuokData.id). Сигнала удаления в контракте M0 нет.
+## Удаляет квок по id и уведомляет интерфейс.
 func remove_quok(id: String) -> void:
 	for i in quoks.size():
 		if quoks[i].id == id:
 			quoks.remove_at(i)
+			EventBus.quok_removed.emit(id)
 			return
 	push_warning("GameState.remove_quok: квок не найден: %s" % id)
 
@@ -132,13 +148,16 @@ func remove_quok(id: String) -> void:
 
 ## Смена фазы (значение PhaseManager.Phase). Всегда эмитит phase_changed.
 func set_phase(new_phase: int) -> void:
+	if new_phase < PhaseManager.Phase.PREP or new_phase > PhaseManager.Phase.REPORT:
+		return
 	var old := current_phase
 	current_phase = new_phase
 	EventBus.phase_changed.emit(old, new_phase)
 
 ## Смена дня. Парные day_started/day_ended эмитит PhaseManager (см. DECISIONS).
 func set_day(d: int) -> void:
-	day = d
+	if d >= 1 and d <= MAX_SAVE_INT:
+		day = d
 
 # --- Сериализация ---------------------------------------------------------------
 ## to_dict/from_dict — полный снимок/замена состояния (для SaveSystem).
@@ -160,6 +179,8 @@ func to_dict() -> Dictionary:
 	}
 
 func from_dict(d: Dictionary) -> void:
+	if not is_valid_snapshot(d):
+		return
 	day = int(d.get("day", 1))
 	current_phase = int(d.get("phase", 0))
 	coins = int(d.get("coins", 0))
@@ -177,3 +198,73 @@ func from_dict(d: Dictionary) -> void:
 		for quok_data in quok_list:
 			if quok_data is Dictionary:
 				quoks.append(QuokData.from_dict(quok_data))
+
+## JSON numbers are doubles; keep integers exactly representable after save/load.
+const MAX_SAVE_INT := 9007199254740991
+
+func _valid_int(value: Variant, minimum: int, maximum: int = MAX_SAVE_INT) -> bool:
+	if not (value is int or value is float):
+		return false
+	return is_finite(float(value)) and value >= minimum and value <= maximum and floor(float(value)) == float(value)
+
+func _valid_number(value: Variant, minimum: float, maximum: float) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and value >= minimum and value <= maximum
+
+func _valid_quok(d: Dictionary) -> bool:
+	var id: Variant = d.get("id")
+	if not id is String or id.strip_edges().is_empty():
+		return false
+	for key in ["name", "species", "ingredient_id", "buff_id", "style", "injury"]:
+		if not d.get(key, "") is String:
+			return false
+	if not _valid_int(d.get("rarity", 1), 1, 4) or not _valid_int(d.get("location", 0), 0, QuokData.Location.DEAD):
+		return false
+	if not _valid_int(d.get("hp", 1), 1):
+		return false
+	for key in ["atk", "def", "speed", "popularity"]:
+		if not _valid_int(d.get(key, 1), 0):
+			return false
+	if not _valid_int(d.get("hp_current", 0), 0, int(d.get("hp", 1))):
+		return false
+	for key in ["quality_value", "hunger", "fatigue", "mood"]:
+		var value: Variant = d.get(key, 0.0)
+		if not (value is int or value is float) or not is_finite(float(value)):
+			return false
+	for key in ["traits", "moves"]:
+		var values: Variant = d.get(key, [])
+		if not values is Array:
+			return false
+		for item in values:
+			if not item is String:
+				return false
+	var jobs: Variant = d.get("jobs", {})
+	if not jobs is Dictionary:
+		return false
+	for key in jobs:
+		if not key is String or not _valid_int(jobs[key], 0, 3):
+			return false
+	return true
+
+## Validate the entire snapshot before replacing any live state.
+func is_valid_snapshot(d: Dictionary) -> bool:
+	if not _valid_int(d.get("day"), 1) or not _valid_int(d.get("phase"), PhaseManager.Phase.PREP, PhaseManager.Phase.REPORT):
+		return false
+	if not _valid_int(d.get("coins"), 0) or not _valid_int(d.get("fame"), 0):
+		return false
+	if not _valid_number(d.get("heat"), 0.0, 100.0) or not _valid_number(d.get("hype"), 0.0, 100.0):
+		return false
+	var stock: Variant = d.get("ingredients")
+	if not stock is Dictionary:
+		return false
+	for key in stock:
+		if not key is String or key.strip_edges().is_empty() or not _valid_int(stock[key], 1):
+			return false
+	var list: Variant = d.get("quoks")
+	if not list is Array:
+		return false
+	var seen := {}
+	for entry in list:
+		if not entry is Dictionary or not _valid_quok(entry) or seen.has(entry["id"]):
+			return false
+		seen[entry["id"]] = true
+	return true
