@@ -242,17 +242,46 @@ func _run() -> void:
 	scene.service.seat_action(0)
 	_check(state.get_coins() == money and scene.coin_models.size() == 1, "payment exists as physical coin, not balance")
 	var payment: int = scene.coin_models.keys()[0]
+	var payout: int = scene.service.payments[payment]
+	_check(payout > int(scene.service.rules().beer_price) and scene._tip_labels[0].visible, "tip label and bonus payment")
 	var coin: RigidBody3D = scene.coin_models[payment]
 	_check(coin.linear_velocity.length() > 1.0 and not coin.freeze, "payment launches from guest")
 	player.position = Vector3(0, 0, 2)
 	coin.position = player.position + Vector3.UP * 0.4
 	scene._collect_nearby()
-	_check(state.get_coins() == money + int(scene.service.rules().beer_price) and not scene.coin_models.has(payment), "physical coin collected once")
+	_check(state.get_coins() == money + payout and not scene.coin_models.has(payment), "physical coin collected once")
 	scene._collect_nearby()
-	_check(state.get_coins() == money + int(scene.service.rules().beer_price), "cannot double collect coin")
+	_check(state.get_coins() == money + payout, "cannot double collect coin")
 	scene.service.request_close()
 	scene.service.advance(float(scene.service.rules().patience_seconds) + 1)
 	_check(not scene.service.is_running() and scene.extra_barrel.visible, "closed shift keeps purchased equipment")
+	# Actual size and repair interactions.
+	scene.service.start()
+	var front_model = scene._front_queue_model()
+	var height: float = front_model._body.mesh.height
+	scene.service.pick_guest()
+	scene.service.seat_guest(0)
+	_check(is_equal_approx(scene.guests[0]._body.mesh.height, height), "guest keeps height when seated")
+	scene.service.advance(float(scene.service.rules().patience_seconds))
+	_check(scene.service.seat_broken(0), "timeout damages furniture")
+	player.position = scene.targets[5].position
+	await _frames(3)
+	scene._find_target()
+	var e := InputEventAction.new()
+	e.action = "interact"
+	e.pressed = true
+	scene._unhandled_input(e)
+	await _frames(35)
+	_check(scene.service.seat_broken(0) and scene.service.repair_progress(0) > 0, "holding E progresses repair")
+	e.pressed = false
+	scene._unhandled_input(e)
+	_check(scene.service.seat_broken(0) and scene.service.repair_progress(0) == 0, "release cancels repair")
+	e.pressed = true
+	scene._unhandled_input(e)
+	await _frames(130)
+	_check(not scene.service.seat_broken(0), "full hold repairs furniture")
+	e.pressed = false
+	scene._unhandled_input(e)
 	scene.queue_free()
 	await process_frame
 	print("B-PREVIEW: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)

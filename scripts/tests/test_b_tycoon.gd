@@ -34,7 +34,7 @@ func _run() -> void:
 	before = state.get_coins()
 	check(s.seat_action(0) and state.get_coins() == before and s.payments.size() == 1, "sale spawns payment instead of auto credit")
 	var id: int = s.payments.keys()[0]
-	check(s.collect_payment(id) and not s.collect_payment(id) and state.get_coins() == before + int(rules.beer_price), "payment collected exactly once")
+	check(s.collect_payment(id) and not s.collect_payment(id) and state.get_coins() == before + int(rules.beer_price) + roundi(float(rules.beer_price) * float(rules.tip_max_percent) / 100.0), "payment collected exactly once")
 	state.set_hype(100.0)
 	s.advance(float(rules.arrival_seconds))
 	var rich_id: int = -1
@@ -50,11 +50,16 @@ func _run() -> void:
 				s.seat_guest(free)
 				break
 	check(s.pick_guest() and s.seat_guest(3) and s.barrel_action(1) and s.seat_action(3), "serve wealthy guest")
-	check(s.payments.values().has(int(rules.rich_price)), "wealthy guest pays premium")
+	check(s.payments.values().has(int(rules.rich_price) + roundi(float(rules.rich_price) * float(rules.tip_max_percent) / 100.0)), "wealthy guest pays premium")
+	var expected_bonus := ceili(float(rules.patience_seconds) / float(rules.rich_coin_interval)) - 1
+	s.advance(float(rules.rich_coin_interval) - 0.01)
+	check(s.payments.size() == 1, "no early bonus coin")
+	s.advance(0.01)
+	check(s.payments.size() == 2 and s.payments.values().has(int(rules.rich_coin_amount)), "rich guest emits timed bonus")
 	s.request_close()
 	check(s.view().queue.is_empty(), "close clears queue")
 	s.advance(float(rules.patience_seconds) + 1.0)
-	check(not s.is_running() and s.upgrades.barrel == 1 and s.payments.size() == 1, "closure retains upgrades and uncollected payment")
+	check(not s.is_running() and s.upgrades.barrel == 1 and s.payments.size() == 1 + expected_bonus, "closure retains upgrades and uncollected payment")
 	s.start()
 	check(state.get_hype() == float(rules.decor_hype) and s.items.snapshot().size() == 12, "next shift retains decor and equipment")
 	s.advance(float(rules.shift_seconds))

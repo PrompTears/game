@@ -5,9 +5,12 @@ var _seated := false
 var body_top := 1.75
 var _gold: MeshInstance3D
 var _color: Color
+var _base_height := 1.75
+var _ratio := -1.0
 
-func setup(color: Color, seated: bool = false, ratio: float = 1.0) -> void:
+func setup(color: Color, seated: bool = false, ratio: float = 1.0, base_height: float = 1.75) -> void:
 	_seated = seated
+	_base_height = base_height
 	_color = color
 	_body = MeshInstance3D.new()
 	var capsule := CapsuleMesh.new()
@@ -22,9 +25,12 @@ func setup(color: Color, seated: bool = false, ratio: float = 1.0) -> void:
 	set_size_ratio(ratio)
 
 func set_size_ratio(ratio: float) -> void:
+	if is_equal_approx(_ratio, ratio):
+		return
+	_ratio = ratio
 	var capsule: CapsuleMesh = _body.mesh
-	capsule.radius = 0.26 * ratio
-	capsule.height = (0.92 if _seated else 1.75) * ratio
+	capsule.radius = minf(0.26, _base_height * 0.19) * ratio
+	capsule.height = _base_height * ratio
 	var base := 0.48 if _seated else 0.0
 	_body.position.y = base + capsule.height * 0.5
 	body_top = base + capsule.height

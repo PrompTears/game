@@ -44,6 +44,10 @@ var escort_bubble: MeshInstance3D
 var departures: Array[Dictionary] = []
 var _pickup_origin := Vector3.ZERO
 var _charge := -1.0
+var _repair_target := -1
+var _repair_held := false
+var _tip_labels: Array[Label3D] = []
+var _tip_left: Array[float] = []
 var _throw_speed := 2.5
 var shop: PanelContainer
 var shop_buttons: Dictionary = {}
@@ -89,21 +93,30 @@ func _ready() -> void:
 	player.rotation.y = camera_rig.yaw
 	player.reset_physics_interpolation()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	service = SERVICE.new(GameState, targets.size() - SEAT_START - 1)
+	service.progression = true
+	_rules = service.rules()
 	for i in range(targets.size() - SEAT_START - 1):
 		var guest = PERSON.new()
 		add_child(guest)
 		guest.position = targets[i + SEAT_START].position - Vector3(0, 0, 1.15)
-		guest.setup(Color("b49ac7"), true)
+		guest.setup(Color("b49ac7"), true, 1.0, float(_rules.guest_height))
+		var tip := Label3D.new()
+		tip.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tip.font_size = 48
+		tip.modulate = Color("e5b94f")
+		tip.outline_size = 5
+		guest.add_child(tip)
+		tip.hide()
+		_tip_labels.append(tip)
+		_tip_left.append(0.0)
 		guest_bubbles.append(_progress_icon(guest, 1.8))
 		guests.append(guest)
 	_make_hud()
-	service = SERVICE.new(GameState, guests.size())
-	service.progression = true
-	_rules = service.rules()
 	for i in int(_rules.queue_capacity):
 		var model = PERSON.new()
 		add_child(model)
-		model.setup(Color("b49ac7"))
+		model.setup(Color("b49ac7"), false, 1.0, float(_rules.guest_height))
 		model.position = entrance.position + Vector3(0, 0, i * 0.85)
 		model.rotation.y = 0.0
 		queue_models.append(model)
@@ -112,7 +125,7 @@ func _ready() -> void:
 		queue_bubbles.append(_progress_icon(model, 2.12))
 	escort_model = PERSON.new()
 	add_child(escort_model)
-	escort_model.setup(Color("b49ac7"))
+	escort_model.setup(Color("b49ac7"), false, 1.0, float(_rules.guest_height))
 	escort_model.visible = false
 	escort_bubble = _progress_icon(escort_model, 2.12)
 	bubble = BUBBLE.new()
@@ -129,6 +142,7 @@ func _ready() -> void:
 	_make_upgrades()
 	_make_shop()
 	service.payment_spawned.connect(_spawn_payment)
+	service.tip_awarded.connect(_show_tip)
 	service.prepare()
 
 func _ratio(state: Dictionary, id: int) -> float:
@@ -175,7 +189,7 @@ func _depart_queue(id: int) -> void:
 		return
 	var model = PERSON.new()
 	add_child(model)
-	model.setup(Color("b49ac7"), false, queue_models[i].body_top / 1.75)
+	model.setup(Color("b49ac7"), false, queue_models[i].body_top / float(_rules.guest_height), float(_rules.guest_height))
 	model.position = queue_models[i].position
 	model.reset_physics_interpolation()
 	departures.append({"node": model, "path": [model.position + Vector3(-1.5, 0, 0), Vector3(-2.5, 0, 12.8)]})
@@ -229,6 +243,10 @@ func _progress_icon(parent: Node3D, height: float) -> MeshInstance3D:
 	return icon
 
 func _reset_views() -> void:
+	_cancel_repair()
+	for i in _tip_labels.size():
+		_tip_labels[i].hide()
+		_tip_left[i] = 0.0
 	_charge = -1.0
 	for model in item_models.values():
 		model.queue_free()
@@ -254,9 +272,11 @@ func _throw_dish(seat: int, id: int) -> void:
 	model.release(origin, Vector3(0.35 if origin.x < 0.0 else -0.35, 0, 1).normalized())
 
 func _depart_guest(seat: int, _id: int) -> void:
+	_tip_left[seat] = 0.0
+	_tip_labels[seat].hide()
 	var model = PERSON.new()
 	add_child(model)
-	model.setup(Color("b49ac7"), false, (guests[seat].body_top - 0.48) / 0.92)
+	model.setup(Color("b49ac7"), false, (guests[seat].body_top - 0.48) / float(_rules.guest_height), float(_rules.guest_height))
 	model.position = guests[seat].position
 	model.reset_physics_interpolation()
 	var approach: Vector3 = targets[SEAT_START + seat].position
@@ -404,6 +424,11 @@ func _physics_process(delta: float) -> void:
 	_update_escort(delta)
 	_update_departures(delta)
 	_find_target()
+	_update_repair(delta)
+	for i in _tip_left.size():
+		if _tip_left[i] > 0.0:
+			_tip_left[i] = maxf(0.0, _tip_left[i] - delta)
+			_tip_labels[i].visible = _tip_left[i] > 0.0
 	if service.is_running():
 		service.advance(delta)
 	else:
@@ -449,6 +474,10 @@ func _target_distance(index: int) -> float:
 	return Vector2(pos.x - point.x, pos.z - point.z).length()
 
 func _find_target() -> void:
+	if _repair_held and service.can_repair(_repair_target) and _target_distance(_repair_target + SEAT_START) <= REACH:
+		_nearest = _repair_target + SEAT_START
+		_dropped = -1
+		return
 	var old := _nearest
 	_nearest = -1
 	_dropped = -1
@@ -486,6 +515,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera_rig.look_motion(event.relative)
 	elif event.is_action_pressed("pause") and not event.is_echo():
 		_charge = -1.0
+		_cancel_repair()
 		_paused = not _paused
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _paused else Input.MOUSE_MODE_CAPTURED
 		for model in item_models.values():
@@ -496,6 +526,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		PhaseManager.start_new_game()
 		PhaseManager.go_to_phase(PhaseManager.Phase.PREP)
 		_charge = -1.0
+		service.reset_furniture()
 		service.upgrades = {"table": 0, "rack": 0, "barrel": 0, "decor": 0}
 		service.payments.clear()
 		for model in coin_models.values():
@@ -518,6 +549,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_shop(true)
 	elif not _paused and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F:
 		service.request_close()
+	elif event.is_action_released("interact"):
+		_cancel_repair()
 	elif not _paused and event.is_action_pressed("interact") and not event.is_echo():
 		_find_target()
 		_interact()
@@ -560,7 +593,34 @@ func _interact() -> void:
 	elif _nearest >= SEAT_START:
 		if service.view().escort >= 0 and escort_model.position.distance_to(player.position) > 2.0:
 			return
-		service.seat_action(_nearest - SEAT_START)
+		var seat := _nearest - SEAT_START
+		if service.can_repair(seat):
+			_repair_target = seat
+			_repair_held = true
+		else:
+			service.seat_action(seat)
+
+func _cancel_repair() -> void:
+	_repair_held = false
+	_repair_target = -1
+	if service != null:
+		service.cancel_repair()
+
+func _update_repair(delta: float) -> void:
+	if not _repair_held:
+		return
+	if not service.can_repair(_repair_target) or _nearest != _repair_target + SEAT_START or _target_distance(_nearest) > REACH:
+		_cancel_repair()
+		return
+	if service.hold_repair(_repair_target, delta):
+		_cancel_repair()
+
+func _show_tip(seat: int, percent: int) -> void:
+	var label := _tip_labels[seat]
+	label.text = "+%d%%" % percent
+	label.position.y = guests[seat].body_top + 0.95
+	label.show()
+	_tip_left[seat] = 2.5
 
 func _hand_position() -> Vector3:
 	return player.global_position + player.global_basis * Vector3(0.34, 0.82, -0.30)
@@ -616,6 +676,7 @@ func _sync_items(state: Dictionary) -> void:
 	stream.visible = state.pour_left > 0.0
 
 func _prompt(state: Dictionary) -> void:
+	bubble.set_progress(0.0)
 	if not service.is_running() and _shop_near:
 		bubble.show_prompt("E", Vector3(0.3, 1.65, -2.6))
 		return
@@ -651,6 +712,7 @@ func _prompt(state: Dictionary) -> void:
 			pos = guests[_nearest - SEAT_START].position
 			height = guests[_nearest - SEAT_START].body_top + 0.96 if state.tables[_nearest - SEAT_START] >= 0 else 1.0
 		bubble.show_prompt("E", pos + Vector3.UP * height)
+		bubble.set_progress(service.repair_progress(_repair_target) if _repair_held else 0.0)
 	if bubble.visible:
 		var cam: Camera3D = camera_rig.camera
 		if cam.is_position_behind(bubble.position):
@@ -689,7 +751,7 @@ func _refresh() -> void:
 			guests[i].set_size_ratio(_ratio(state, state.occupants[i]))
 			guests[i].set_rich(state.rich.get(state.occupants[i], false))
 			guest_bubbles[i].position.y = guests[i].body_top + 0.36
-			var ratio: float = 1.0 - state.tables[i] / float(_rules.drink_seconds) if state.drinking[i] else state.irritation[state.occupants[i]]
+			var ratio: float = 1.0 - state.tables[i] / float(state.drink_duration.get(i, _rules.drink_seconds)) if state.drinking[i] else state.irritation[state.occupants[i]]
 			guest_bubbles[i].update_status("drink" if state.drinking[i] else "order", ratio)
 	if _last_items != state.items:
 		_sync_items(state)
@@ -811,6 +873,7 @@ func _make_shop() -> void:
 
 func _toggle_shop(show_shop: bool) -> void:
 	shop.visible = show_shop
+	_cancel_repair()
 	_charge = -1.0
 	charge_meter.hide()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if show_shop else Input.MOUSE_MODE_CAPTURED
