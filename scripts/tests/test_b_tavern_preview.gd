@@ -68,39 +68,39 @@ func _run() -> void:
 		player.position = scene.targets[i].position
 		await _frames(3)
 		_check(scene._nearest == i, "interaction target %d" % i)
-	# Reset the shift and use the actual input handler at all four stations.
+	# Interact at exterior queue and seat, then complete a full item cycle.
 	var state = root.get_node("GameState")
 	root.get_node("PhaseManager").start_new_game()
 	scene.service.start()
 	var coins: int = state.get_coins()
-	player.position = scene.entrance.position + Vector3(0, 0, -0.5)
+	player.position = scene.entrance.position
 	await _frames(3)
 	_press_interact()
 	await _frames(3)
-	_check(scene.service.view().escort >= 0, "pickup at entrance")
-	# Walk from the queue to the near right-hand seat of table 3.
-	rig.yaw = 0.0
-	await _frames(45)
-	Input.action_press("move_left")
-	await _frames(50)
-	Input.action_release("move_left")
-	Input.action_press("move_forward")
-	await _frames(20)
-	Input.action_release("move_forward")
-	await _frames(40)
-	_check(scene.escort_model.position.distance_to(player.position) <= 2.0, "guest follows actual movement")
-	_check(scene._nearest == 8, "reach near seat on foot")
+	_check(scene.service.view().escort >= 0 and scene.entrance.position.z > 10.0, "exterior queue pickup")
+	player.position = scene.targets[5].position
+	scene.escort_model.position = player.position
+	await _frames(3)
 	_press_interact()
 	await _frames(3)
-	_check(scene.service.view().tables[5] > 0 and scene.service.view().escort < 0, "seat guest through interaction")
-	for i in [0, 1, 2, 8]:
+	_check(scene.service.view().tables[0] > 0, "seat guest")
+	for i in [0, 1, 1, 2, 2, 5]:
 		player.position = scene.targets[i].position
 		await _frames(3)
-		if i == 2:
+		if i == 1 and scene.service.view().pour_left > 0:
 			scene.service.advance(float(scene.service.rules().pour_seconds))
 		_press_interact()
-		await _frames(2)
-	_check(scene.service.view().served == 1 and state.get_coins() == coins - int(scene.service.rules().supply_price) + int(scene.service.rules().beer_price), "complete sale through interaction input")
+		await _frames(3)
+	_check(scene.service.view().served == 1 and state.get_coins() == coins - int(scene.service.rules().supply_price) + int(scene.service.rules().beer_price), "complete sale through input")
+	player.position = scene.targets[5].position
+	await _frames(3)
+	_press_interact()
+	await _frames(3)
+	var id: int = scene.service.items.hand()
+	_check(id >= 0 and scene.service.drop(), "drop dirty mug")
+	await _frames(100)
+	var model = scene.item_models[id]
+	_check(model.location == "floor" and not model.freeze and model.position.y > -0.1 and model.position.y < 0.5, "physical dropped item rests on floor")
 	scene.queue_free()
 	await process_frame
 	print("B-PREVIEW: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)

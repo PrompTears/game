@@ -1,12 +1,16 @@
 extends Node3D
-## Temporary B-side controller for testing the tavern without A's player scene.
+## Independent B-side preview. Shared player integration comes later.
 const ROOM = preload("res://scenes/venue/TavernRoom.tscn")
 const SERVICE = preload("res://scripts/systems/tavern_service.gd")
 const FOLLOW_CAMERA = preload("res://scenes/venue/tavern_follow_camera.gd")
 const PERSON = preload("res://scenes/venue/tavern_person.gd")
+const ITEM = preload("res://scenes/venue/tavern_item.gd")
+const BUBBLE = preload("res://scenes/venue/tavern_bubble.gd")
+const BEER_ICON = preload("res://scenes/venue/icons/beer.svg")
 const SPEED := 4.8
-const REACH := 1.25
+const REACH := 1.5
 const RADIUS := 0.26
+const SEAT_START := 5
 var service: TavernService
 var room: Node3D
 var player: CharacterBody3D
@@ -14,18 +18,18 @@ var player_model: Node3D
 var camera_rig: Node3D
 var targets: Array[Node3D] = []
 var guests: Array[Node3D] = []
-var guest_labels: Array[Label3D] = []
 var queue_models: Array[Node3D] = []
 var escort_model: Node3D
 var entrance: Node3D
 var _last_escort := -1
 var _trail: Array[Vector3] = []
 var hud: Label
-var hint: Label
-var mug: MeshInstance3D
-var counter_mug: MeshInstance3D
-var _message := "Возьми первого гостя у входа."
+var pause_label: Label
+var bubble: Node3D
+var stream: MeshInstance3D
+var item_models: Dictionary = {}
 var _nearest := -1
+var _dropped := -1
 var _paused := false
 var _rules: Dictionary
 
@@ -35,7 +39,7 @@ func _ready() -> void:
 	PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
 	room = ROOM.instantiate()
 	add_child(room)
-	for path in ["Stations/Supply", "Stations/Stove", "Stations/Pass"]:
+	for path in ["Stations/Rack", "Stations/Barrel", "Stations/Counter0", "Stations/Counter1", "Stations/Counter2"]:
 		targets.append(room.get_node(path))
 	for seat in room.get_node("Tables").get_children():
 		targets.append(seat)
@@ -43,31 +47,19 @@ func _ready() -> void:
 	targets.append(entrance)
 	_make_colliders()
 	_make_player()
-	counter_mug = _make_mug()
-	room.get_node("Kitchen/Pass").add_child(counter_mug)
-	counter_mug.position = Vector3(0, 1.15, 0)
 	camera_rig = FOLLOW_CAMERA.new()
 	add_child(camera_rig)
 	camera_rig.yaw = PI
 	camera_rig.setup(player)
 	player.rotation.y = camera_rig.yaw
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	for i in range(targets.size() - 4):
-		var guest := Node3D.new()
+	for i in range(targets.size() - SEAT_START - 1):
+		var guest = PERSON.new()
 		add_child(guest)
-		guest.position = targets[i + 3].position - Vector3(0, 0, 1.15)
-		var person = PERSON.new()
-		guest.add_child(person)
-		person.setup(Color("b49ac7"), true)
-		person.rotation.y = -PI / 2.0
-		var label := Label3D.new()
-		label.position.y = 1.8
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.font_size = 34
-		label.outline_size = 8
-		guest.add_child(label)
+		guest.position = targets[i + SEAT_START].position - Vector3(0, 0, 1.15)
+		guest.setup(Color("b49ac7"), true)
+		_order_icon(guest, 1.75)
 		guests.append(guest)
-		guest_labels.append(label)
 	_make_hud()
 	service = SERVICE.new(GameState, guests.size())
 	_rules = service.rules()
@@ -81,10 +73,21 @@ func _ready() -> void:
 	add_child(escort_model)
 	escort_model.setup(Color("b49ac7"))
 	escort_model.visible = false
+	bubble = BUBBLE.new()
+	add_child(bubble)
+	_make_stream()
 	service.changed.connect(_refresh)
 	EventBus.resources_changed.connect(_refresh)
 	EventBus.hype_changed.connect(func(_value: float): _refresh())
 	service.start()
+
+func _order_icon(parent: Node3D, height: float) -> void:
+	var icon := Sprite3D.new()
+	icon.texture = BEER_ICON
+	icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	icon.pixel_size = 0.0045
+	icon.position.y = height
+	parent.add_child(icon)
 
 func _make_player() -> void:
 	player = CharacterBody3D.new()
@@ -92,7 +95,7 @@ func _make_player() -> void:
 	player.collision_layer = 2
 	player.collision_mask = 1
 	add_child(player)
-	player.position = Vector3(0, 0, 6.3)
+	player.position = Vector3(0, 0, 7.5)
 	var collision := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = RADIUS
@@ -103,35 +106,11 @@ func _make_player() -> void:
 	player_model = PERSON.new()
 	player.add_child(player_model)
 	player_model.setup(Color("4d9e9b"))
-	mug = _make_mug()
-	mug.position = Vector3(0.39, 0.94, -0.18)
-	player_model.add_child(mug)
 
-func _make_mug() -> MeshInstance3D:
-	var cup := MeshInstance3D.new()
-	var cylinder := CylinderMesh.new()
-	cylinder.top_radius = 0.12
-	cylinder.bottom_radius = 0.12
-	cylinder.height = 0.22
-	cup.mesh = cylinder
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color("e5aa48")
-	cup.material_override = mat
-	var foam := MeshInstance3D.new()
-	var top := CylinderMesh.new()
-	top.top_radius = 0.12
-	top.bottom_radius = 0.12
-	top.height = 0.035
-	foam.mesh = top
-	foam.position.y = 0.115
-	var cream := StandardMaterial3D.new()
-	cream.albedo_color = Color("f2dfb0")
-	foam.material_override = cream
-	cup.add_child(foam)
-	return cup
-
-func _box(pos: Vector3, size: Vector3) -> void:
+func _box(pos: Vector3, size: Vector3, layer: int = 1) -> void:
 	var body := StaticBody3D.new()
+	body.collision_layer = layer
+	body.collision_mask = 0
 	add_child(body)
 	body.position = pos
 	var col := CollisionShape3D.new()
@@ -142,71 +121,57 @@ func _box(pos: Vector3, size: Vector3) -> void:
 
 func _make_colliders() -> void:
 	for wall in room.get_node("Room").get_children():
-		if wall.name != "Floor":
-			_box(wall.position, wall.scale)
-	# Invisible boundary at the entrance: the prototype has no exterior yet.
-	_box(Vector3(0, 1.7, 9.95), Vector3(2.6, 3.4, 0.1))
+		_box(wall.position, wall.scale, 8 if wall.name == "Floor" else 1)
+	# Exterior platform is walkable through the real doorway.
+	_box(Vector3(-9.85, 1.7, 13), Vector3(0.3, 3.4, 6.3))
+	_box(Vector3(9.85, 1.7, 13), Vector3(0.3, 3.4, 6.3))
+	_box(Vector3(0, 1.7, 15.85), Vector3(20, 3.4, 0.3))
 	for table in room.get_node("Furniture").get_children():
 		var pos: Vector3 = table.position
 		_box(pos + Vector3(0, 0.5, 0), Vector3(2.5, 1.0, 1.33))
-	for path in ["Kitchen/Supply", "Kitchen/Stove", "Kitchen/Pass"]:
+	for path in ["Kitchen/Rack", "Kitchen/Barrel"]:
 		var pos: Vector3 = room.get_node(path).position
-		_box(pos + Vector3(0, 0.55, 0), Vector3(1.85, 1.1, 1.05))
+		_box(pos + Vector3(0, 0.55, 0), Vector3(1.95, 1.1, 1.15))
+	_box(room.get_node("Kitchen/Counter").position + Vector3(0, 0.54, 0), Vector3(9, 1.08, 1.05))
+
+func _make_stream() -> void:
+	stream = MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.025
+	mesh.bottom_radius = 0.025
+	mesh.height = 0.32
+	stream.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("e0b05a")
+	stream.material_override = mat
+	add_child(stream)
+	stream.position = room.get_node("Kitchen/Barrel").position + Vector3(0, 1.36, 0.53)
+	stream.hide()
 
 func _make_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var panel := PanelContainer.new()
 	layer.add_child(panel)
-	panel.offset_left = 16
-	panel.offset_top = 16
+	panel.position = Vector2(16, 16)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.18, 0.22, 0.21, 0.94)
 	style.border_color = Color("b9a587")
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(14)
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	style.content_margin_top = 6
-	style.content_margin_bottom = 6
+	style.content_margin_left = 16
+	style.content_margin_right = 16
+	style.content_margin_top = 12
+	style.content_margin_bottom = 12
 	panel.add_theme_stylebox_override("panel", style)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 16)
-	panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
-	margin.add_child(box)
-	var title := Label.new()
-	title.text = "ТРАКТИР  /  ПИВО"
-	title.add_theme_font_size_override("font_size", 17)
-	title.add_theme_color_override("font_color", Color("f3d5a2"))
-	box.add_child(title)
 	hud = Label.new()
-	hud.add_theme_font_size_override("font_size", 15)
-	box.add_child(hud)
-	var prompt := PanelContainer.new()
-	layer.add_child(prompt)
-	prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	prompt.offset_left = -250
-	prompt.offset_right = 250
-	prompt.offset_top = -96
-	prompt.offset_bottom = -48
-	prompt.add_theme_stylebox_override("panel", style)
-	hint = Label.new()
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	prompt.add_child(hint)
-	var help := Label.new()
-	layer.add_child(help)
-	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	help.offset_left = -340
-	help.offset_right = 340
-	help.offset_top = -36
-	help.offset_bottom = -12
-	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help.add_theme_constant_override("outline_size", 5)
-	help.text = "WASD — движение   •   Мышь — обзор   •   E — действие   •   Esc — пауза   •   R — сброс"
+	hud.add_theme_font_size_override("font_size", 16)
+	panel.add_child(hud)
+	pause_label = Label.new()
+	layer.add_child(pause_label)
+	pause_label.text = "ПАУЗА"
+	pause_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	pause_label.hide()
 
 func _physics_process(delta: float) -> void:
 	if _paused:
@@ -218,15 +183,30 @@ func _physics_process(delta: float) -> void:
 	camera_rig.follow(delta)
 	player.rotation.y = camera_rig.rotation.y
 	player_model.visible = camera_rig.distance_to_player() > 0.70
+	_update_escort(delta)
+	_find_target()
+	service.advance(delta)
+
+func _find_target() -> void:
 	_nearest = -1
+	_dropped = -1
 	var best := REACH
 	for i in targets.size():
 		var distance := player.position.distance_to(targets[i].position)
 		if distance <= best:
 			best = distance
 			_nearest = i
-	_update_escort(delta)
-	service.advance(delta)
+	if service.items.hand() >= 0 or service.view().escort >= 0:
+		return
+	for id in item_models:
+		var model = item_models[id]
+		if model.location != "floor":
+			continue
+		var distance: float = player.position.distance_to(Vector3(model.position.x, 0, model.position.z))
+		if distance <= best:
+			best = distance
+			_nearest = -1
+			_dropped = id
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and not _paused and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -234,6 +214,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("pause") and not event.is_echo():
 		_paused = not _paused
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _paused else Input.MOUSE_MODE_CAPTURED
+		for model in item_models.values():
+			if model.location == "floor":
+				model.freeze = _paused
 		_refresh()
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
 		PhaseManager.start_new_game()
@@ -241,15 +224,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		service.start()
 		_paused = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		_message = "Новая смена."
 		_refresh()
+	elif not _paused and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_Q:
+		service.drop()
 	elif not _paused and event.is_action_pressed("interact") and not event.is_echo():
+		_find_target()
 		_interact()
 
 func _update_escort(delta: float) -> void:
 	if not escort_model.visible:
 		return
-	# Follow the player's actual route rather than cutting across furniture.
 	if _trail.is_empty() or _trail.back().distance_to(player.position) > 0.3:
 		_trail.append(player.position)
 	while _trail.size() > 1 and escort_model.position.distance_to(_trail[0]) < 0.15:
@@ -258,27 +242,119 @@ func _update_escort(delta: float) -> void:
 		escort_model.position = escort_model.position.move_toward(_trail[0], SPEED * 1.2 * delta)
 
 func _interact() -> void:
-	if _nearest == targets.size() - 1:
-		_message = "Гость следует за тобой." if service.pick_guest() else "Нет свободных мест, гостей или руки заняты."
-		_refresh()
-		return
-	if _nearest >= 3 and service.view().escort >= 0:
-		if escort_model.position.distance_to(player.position) > 2.0:
-			_message = "Подожди гостя."
+	if _dropped >= 0:
+		service.pick_dropped(_dropped)
+	elif _nearest == targets.size() - 1:
+		service.pick_guest()
+	elif _nearest == 0:
+		service.rack_action()
+	elif _nearest == 1:
+		service.barrel_action()
+	elif _nearest >= 2 and _nearest < SEAT_START:
+		service.counter_action(_nearest - 2)
+	elif _nearest >= SEAT_START:
+		if service.view().escort >= 0 and escort_model.position.distance_to(player.position) > 2.0:
+			return
+		service.seat_action(_nearest - SEAT_START)
+
+func _hand_position() -> Vector3:
+	return player.global_position + player.global_basis * Vector3(0.42, 1.05, -0.32)
+
+func _slot_position(location: String, rack_index: int) -> Vector3:
+	if location == "hand":
+		return _hand_position()
+	if location == "barrel":
+		return room.get_node("Kitchen/Barrel").position + Vector3(0, 1.22, 0.53)
+	if location == "rack":
+		return room.get_node("Kitchen/Rack").position + Vector3(-0.55 + (rack_index % 3) * 0.55, 1.22, -0.24 + floorf(rack_index / 3.0) * 0.48)
+	if location.begins_with("counter:"):
+		var i := int(location.get_slice(":", 1))
+		return Vector3(targets[2 + i].position.x, 1.22, -4.75)
+	if location.begins_with("seat:"):
+		var i := int(location.get_slice(":", 1))
+		var center: Vector3 = room.get_node("Furniture").get_child(i / 2).position
+		return center + Vector3(-0.38 if i % 2 == 0 else 0.38, 1.05, 0)
+	return Vector3.ZERO
+
+func _sync_items(state: Dictionary) -> void:
+	for id in item_models.keys():
+		if not state.items.has(id):
+			item_models[id].queue_free()
+			item_models.erase(id)
+	var rack_index := 0
+	for id in state.items:
+		var item: Dictionary = state.items[id]
+		var where: String = item.location
+		if not item_models.has(id):
+			var model = ITEM.new()
+			add_child(model)
+			model.setup(id)
+			item_models[id] = model
+		var model = item_models[id]
+		if where == "floor":
+			if model.location != "floor":
+				model.release(player.global_position + Vector3.UP * 1.05, -player.global_basis.z)
 		else:
-			_message = "Гость сел." if service.seat_guest(_nearest - 3) else "Место занято."
-		_refresh()
+			model.move_to_slot(where, _slot_position(where, rack_index), player.rotation.y if where == "hand" else 0.0)
+		if where == "rack":
+			rack_index += 1
+		var ratio := 0.0
+		if where == "barrel" and state.pour_left > 0.0:
+			ratio = 1.0 - float(state.pour_left) / float(_rules.pour_seconds)
+		model.display(item.content, ratio)
+	stream.visible = state.pour_left > 0.0
+
+func _prompt(state: Dictionary) -> void:
+	if _paused:
+		bubble.hide()
 		return
-	match _nearest:
-		0: _message = "Пиво закуплено." if service.buy() else "Не хватает денег или склад заполнен."
-		1: _message = "Начат розлив." if service.pour() else "Нет запаса или кружка уже занята."
-		2: _message = "Кружка в руках." if service.take() else "Нет готовой кружки."
-		-1: _message = "Подойди ближе к станции или столу."
-		_: _message = "Гость обслужен." if service.serve(_nearest - 3) else "Нужна кружка и ожидающий гость."
-	_refresh()
+	if _dropped >= 0 and item_models.has(_dropped):
+		bubble.show_prompt("E  ·  Поднять", item_models[_dropped].position + Vector3.UP * 0.55)
+		return
+	if _nearest < 0:
+		bubble.hide()
+		return
+	var hand: int = state.hand
+	var content: String = service.items.item(hand).get("content", "")
+	var action := ""
+	var height := 1.8
+	var pos: Vector3 = targets[_nearest].position
+	if _nearest == targets.size() - 1:
+		height = 2.2
+		if state.escort < 0 and hand < 0 and not state.queue.is_empty():
+			action = "E  ·  Взять гостя"
+	elif _nearest == 0:
+		if hand < 0:
+			action = "E  ·  Взять кружку" if service.items.at("rack") >= 0 else "Нет кружек"
+		elif content in ["empty", "dirty"]:
+			action = "E  ·  Вернуть кружку"
+	elif _nearest == 1:
+		if state.pour_left > 0:
+			action = "Розлив  ·  %.1f с" % state.pour_left
+		elif service.items.at("barrel") >= 0 and hand < 0:
+			action = "E  ·  Забрать пиво"
+		elif content == "empty":
+			action = "E  ·  Налить (%d мон.)" % _rules.supply_price
+		height = 2.45
+	elif _nearest < SEAT_START:
+		var occupied := service.items.at("counter:%d" % (_nearest - 2)) >= 0
+		if occupied and hand < 0:
+			action = "E  ·  Забрать"
+		elif not occupied and hand >= 0:
+			action = "E  ·  Поставить"
+	elif _nearest >= SEAT_START:
+		var seat := _nearest - SEAT_START
+		if state.escort >= 0 and state.tables[seat] < 0 and service.items.at("seat:%d" % seat) < 0:
+			action = "E  ·  Посадить" if escort_model.position.distance_to(player.position) <= 2.0 else "Подожди гостя"
+		elif hand < 0 and service.items.at("seat:%d" % seat) >= 0:
+			action = "E  ·  Убрать кружку"
+		elif content == "beer" and state.tables[seat] > 0:
+			action = "E  ·  Подать пиво"
+		height = 1.05
+	bubble.show_prompt(action, pos + Vector3.UP * height)
 
 func _refresh() -> void:
-	if service == null or hud == null:
+	if service == null or hud == null or bubble == null:
 		return
 	var state := service.view()
 	for i in queue_models.size():
@@ -291,31 +367,11 @@ func _refresh() -> void:
 			escort_model.position = entrance.position
 			_trail.append(player.position)
 	for i in guests.size():
-		var patience: float = state.tables[i]
-		guests[i].visible = patience >= 0
-		guest_labels[i].text = "Пиво • %d с" % ceili(patience)
-		guest_labels[i].modulate = Color("f0b45e") if patience < 10 else Color.WHITE
-	mug.visible = state.carrying
-	counter_mug.visible = state.beer_ready
-	var station := "Свободен"
-	if state.carrying:
-		station = "Кружка в руках"
-	elif state.beer_ready:
-		station = "Готово — забери на выдаче"
-	elif state.pour_left > 0:
-		station = "Розлив: %.1f с" % state.pour_left
-	hud.text = "Монеты: %d  •  Запас: %d\nHype: %.0f / 100\nОчередь: %d  •  Места: %d/%d\nПродано: %d  •  Ушло: %d\n%s\nЗакупка: %d / продажа: %d" % [GameState.get_coins(), GameState.get_ingredients().get(_rules.ingredient_id, 0), GameState.get_hype(), state.queue.size(), guests.size() - state.tables.count(-1.0), guests.size(), state.served, state.lost, station, _rules.supply_price, _rules.beer_price]
-	var action := "Подойди к входу или станции"
-	if _nearest == targets.size() - 1:
-		action = "E — Взять первого гостя"
-	elif _nearest >= 3:
-		var seat := _nearest - 3
-		action = "E — Посадить гостя" if state.escort >= 0 else "E — Подать пиво"
-		if state.escort >= 0 and state.tables[seat] >= 0:
-			action = "Место занято"
-	elif _nearest >= 0:
-		action = ["E — Купить пиво", "E — Налить кружку", "E — Забрать кружку"][_nearest]
-	hint.text = ("ПАУЗА" if _paused else action) + "\n" + _message
+		guests[i].visible = state.tables[i] >= 0
+	_sync_items(state)
+	hud.text = "Монеты: %d  •  Hype: %.0f / 100\nОчередь: %d  •  Места: %d/%d\nПродано: %d  •  Ушло: %d" % [GameState.get_coins(), GameState.get_hype(), state.queue.size(), guests.size() - state.tables.count(-1.0), guests.size(), state.served, state.lost]
+	pause_label.visible = _paused
+	_prompt(state)
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

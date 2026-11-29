@@ -13,8 +13,8 @@ var _escort := -1
 var _next_id := 0
 var _occupants: Array[int] = []
 var _pour_left := 0.0
-var _ready_beer := false
-var _carrying := false
+const ITEMS = preload("res://scripts/systems/tavern_items.gd")
+var items := ITEMS.new()
 var _running := false
 var _served := 0
 var _lost := 0
@@ -37,8 +37,7 @@ func start() -> void:
 		_enqueue()
 	_arrival_left = float(_rules.arrival_seconds)
 	_pour_left = 0.0
-	_ready_beer = false
-	_carrying = false
+	items.reset(int(_rules.mug_count))
 	_served = 0
 	_lost = 0
 	_running = true
@@ -51,8 +50,7 @@ func stop() -> void:
 	_occupants.fill(-1)
 	_tables.fill(-1.0)
 	_pour_left = 0.0
-	_ready_beer = false
-	_carrying = false
+	items.reset(0)
 	changed.emit()
 
 func is_running() -> bool:
@@ -63,7 +61,7 @@ func rules() -> Dictionary:
 
 func view() -> Dictionary:
 	return {"tables": _tables.duplicate(), "queue": _queue.duplicate(), "escort": _escort, "occupants": _occupants.duplicate(), "pour_left": _pour_left,
-		"beer_ready": _ready_beer, "carrying": _carrying, "served": _served, "lost": _lost,
+		"items": items.snapshot(), "hand": items.hand(), "served": _served, "lost": _lost,
 		"running": _running}
 
 func _enqueue() -> void:
@@ -72,14 +70,14 @@ func _enqueue() -> void:
 		_next_id += 1
 
 func pick_guest() -> bool:
-	if not _running or _escort >= 0 or _carrying or _queue.is_empty() or not _tables.has(-1.0):
+	if not _running or _escort >= 0 or items.hand() >= 0 or _queue.is_empty() or not _has_free_seat():
 		return false
 	_escort = _queue.pop_front()
 	changed.emit()
 	return true
 
 func seat_guest(seat: int) -> bool:
-	if not _running or _escort < 0 or seat < 0 or seat >= _tables.size() or _tables[seat] != -1.0:
+	if not _running or _escort < 0 or seat < 0 or seat >= _tables.size() or _tables[seat] != -1.0 or items.at("seat:%d" % seat) >= 0:
 		return false
 	_occupants[seat] = _escort
 	_escort = -1
@@ -87,43 +85,90 @@ func seat_guest(seat: int) -> bool:
 	changed.emit()
 	return true
 
-func can_buy() -> bool:
-	return _running and _state.get_coins() >= int(_rules.supply_price) and int(_state.get_ingredients().get(_rules.ingredient_id, 0)) < int(_rules.stock_capacity)
+func _has_free_seat() -> bool:
+	for i in _tables.size():
+		if _tables[i] < 0.0 and items.at("seat:%d" % i) < 0:
+			return true
+	return false
 
-func buy() -> bool:
-	if not can_buy() or not _state.spend_coins(int(_rules.supply_price)):
+func _hand_content() -> String:
+	return str(items.item(items.hand()).get("content", ""))
+
+func rack_action() -> bool:
+	if not _running or _escort >= 0:
 		return false
-	_state.add_ingredients(_rules.ingredient_id, 1)
+	var id := items.hand()
+	if id >= 0:
+		if items.item(id).kind != "mug" or _hand_content() not in ["empty", "dirty"]:
+			return false
+		items.set_content(id, "empty")
+		items.place("rack")
+	else:
+		if not items.pickup(items.at("rack")):
+			return false
 	changed.emit()
 	return true
 
-func can_pour() -> bool:
-	return _running and _pour_left <= 0.0 and not _ready_beer and not _carrying and _escort < 0 and int(_state.get_ingredients().get(_rules.ingredient_id, 0)) > 0
-
-func pour() -> bool:
-	if not can_pour() or not _state.spend_ingredients(_rules.ingredient_id, 1):
+func barrel_action() -> bool:
+	if not _running or _escort >= 0 or _pour_left > 0.0:
 		return false
-	_pour_left = float(_rules.pour_seconds)
+	var id := items.at("barrel")
+	if id >= 0:
+		if not items.pickup(id):
+			return false
+	else:
+		if items.hand() < 0 or items.item(items.hand()).kind != "mug" or _hand_content() != "empty":
+			return false
+		if not _state.spend_coins(int(_rules.supply_price)):
+			return false
+		items.place("barrel")
+		_pour_left = float(_rules.pour_seconds)
 	changed.emit()
 	return true
 
-func take() -> bool:
-	if not _running or not _ready_beer or _carrying or _escort >= 0:
+func counter_action(slot: int) -> bool:
+	if not _running or _escort >= 0 or slot < 0 or slot >= int(_rules.counter_slots):
 		return false
-	_ready_beer = false
-	_carrying = true
+	var location := "counter:%d" % slot
+	var id := items.at(location)
+	var ok := items.pickup(id) if id >= 0 else items.place(location)
+	if ok:
+		changed.emit()
+	return ok
+
+func drop() -> bool:
+	if not _running or not items.place("floor"):
+		return false
 	changed.emit()
 	return true
 
-func can_serve(table: int) -> bool:
-	return _running and _carrying and table >= 0 and table < _tables.size() and _tables[table] > 0.0
-
-func serve(table: int) -> bool:
-	if not can_serve(table):
+func pick_dropped(id: int) -> bool:
+	if not _running or _escort >= 0 or items.item(id).get("location", "") != "floor":
 		return false
-	_carrying = false
-	_tables[table] = -1.0
-	_occupants[table] = -1
+	if not items.pickup(id):
+		return false
+	changed.emit()
+	return true
+
+func seat_action(seat: int) -> bool:
+	if not _running or seat < 0 or seat >= _tables.size():
+		return false
+	if _escort >= 0:
+		return seat_guest(seat)
+	var location := "seat:%d" % seat
+	var id := items.at(location)
+	if id >= 0:
+		if not items.pickup(id):
+			return false
+		changed.emit()
+		return true
+	if _tables[seat] <= 0.0 or _hand_content() != "beer" or items.item(items.hand()).kind != "mug":
+		return false
+	id = items.hand()
+	items.set_content(id, "dirty")
+	items.place(location)
+	_tables[seat] = -1.0
+	_occupants[seat] = -1
 	_served += 1
 	_state.add_coins(int(_rules.beer_price))
 	_state.set_hype(_state.get_hype() + float(_rules.hype_served))
@@ -156,7 +201,7 @@ func advance(seconds: float) -> void:
 		if _pour_left > 0.0:
 			_pour_left = maxf(0.0, _pour_left - step)
 			if _pour_left == 0.0:
-				_ready_beer = true
+				items.set_content(items.at("barrel"), "beer")
 		for i in _tables.size():
 			if _tables[i] > 0.0:
 				_tables[i] = maxf(0.0, _tables[i] - step)
