@@ -1,0 +1,18 @@
+{
+	"phases": {
+		"PREP": 60,
+		"EXPEDITION": 420,
+		"ALLOCATE": 90,
+		"TAVERN": 210,
+		"PIT": 150,
+		"REPORT": 60
+	},
+	"starting": {
+		"coins": 100,
+		"fame": 0,
+		"hype": 0.0,
+		"heat": 0.0
+	},
+	"house_cut": 0.10,
+	"bet_cap": 500
+}

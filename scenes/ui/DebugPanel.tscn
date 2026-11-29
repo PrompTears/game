@@ -1,0 +1,51 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/ui/debug_panel.gd" id="1_panel"]
+
+[node name="DebugPanel" type="CanvasLayer"]
+script = ExtResource("1_panel")
+
+[node name="Panel" type="Panel" parent="."]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 430.0
+offset_bottom = 560.0
+
+[node name="VBox" type="VBoxContainer" parent="Panel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+offset_top = 10.0
+offset_right = -10.0
+offset_bottom = -10.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 6
+
+[node name="StateLabel" type="Label" parent="Panel/VBox"]
+theme_override_font_sizes/font_size = 14
+text = "—"
+autowrap_mode = 3
+
+[node name="Spacer" type="Control" parent="Panel/VBox"]
+custom_minimum_size = Vector2(0, 6)
+
+[node name="BtnNextPhase" type="Button" parent="Panel/VBox"]
+text = "Следующая фаза (F1)"
+
+[node name="BtnCoins" type="Button" parent="Panel/VBox"]
+text = "+100 монет"
+
+[node name="BtnHeat" type="Button" parent="Panel/VBox"]
+text = "+Heat 10"
+
+[node name="BtnLoot" type="Button" parent="Panel/VBox"]
+text = "Выдать тестовую добычу и 3 квоков"
+
+[node name="BtnSave" type="Button" parent="Panel/VBox"]
+text = "Сохранить"
+
+[node name="BtnLoad" type="Button" parent="Panel/VBox"]
+text = "Загрузить"
