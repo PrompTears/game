@@ -48,7 +48,7 @@ func _ready() -> void:
 		guest.position = room.get_node("Furniture/Table%d" % (i + 1)).position + Vector3(-1.03, 0, 0)
 		var person = PERSON.new()
 		guest.add_child(person)
-		person.setup([Color("874b38"), Color("59644b"), Color("526179")][i], false, true)
+		person.setup(Color("b49ac7"), true)
 		person.rotation.y = -PI / 2.0
 		var label := Label3D.new()
 		label.position.y = 1.8
@@ -82,10 +82,10 @@ func _make_player() -> void:
 	player.add_child(collision)
 	player_model = PERSON.new()
 	player.add_child(player_model)
-	player_model.setup(Color("427b73"), true)
+	player_model.setup(Color("4d9e9b"))
 	mug = _make_mug()
-	mug.position = Vector3(0, -0.46, -0.10)
-	player_model.arms[1].add_child(mug)
+	mug.position = Vector3(0.39, 0.94, -0.18)
+	player_model.add_child(mug)
 
 func _make_mug() -> MeshInstance3D:
 	var cup := MeshInstance3D.new()
@@ -197,7 +197,6 @@ func _physics_process(delta: float) -> void:
 	player.move_and_slide()
 	camera_rig.follow(delta)
 	player.rotation.y = camera_rig.rotation.y
-	player_model.walk(delta, player.get_real_velocity().length_squared() > 0.1, service.view().carrying)
 	player_model.visible = camera_rig.distance_to_player() > 0.70
 	_nearest = -1
 	var best := REACH
