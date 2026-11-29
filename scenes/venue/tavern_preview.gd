@@ -6,7 +6,8 @@ const FOLLOW_CAMERA = preload("res://scenes/venue/tavern_follow_camera.gd")
 const PERSON = preload("res://scenes/venue/tavern_person.gd")
 const ITEM = preload("res://scenes/venue/tavern_item.gd")
 const BUBBLE = preload("res://scenes/venue/tavern_bubble.gd")
-const BEER_ICON = preload("res://scenes/venue/icons/beer.svg")
+const PROGRESS = preload("res://scenes/venue/guest_progress.gd")
+const SWITCH_MARGIN := 0.30
 const SPEED := 4.8
 const REACH := 1.5
 const RADIUS := 0.26
@@ -33,6 +34,10 @@ var _dropped := -1
 var _paused := false
 var _rules: Dictionary
 var _last_items: Dictionary = {}
+var guest_bubbles: Array[MeshInstance3D] = []
+var queue_bubbles: Array[MeshInstance3D] = []
+var escort_bubble: MeshInstance3D
+var departures: Array[Dictionary] = []
 
 func _ready() -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
@@ -60,7 +65,7 @@ func _ready() -> void:
 		add_child(guest)
 		guest.position = targets[i + SEAT_START].position - Vector3(0, 0, 1.15)
 		guest.setup(Color("b49ac7"), true)
-		_order_icon(guest, 1.75)
+		guest_bubbles.append(_progress_icon(guest, 1.8))
 		guests.append(guest)
 	_make_hud()
 	service = SERVICE.new(GameState, guests.size())
@@ -72,25 +77,70 @@ func _ready() -> void:
 		model.position = entrance.position + Vector3(0, 0, i * 0.85)
 		model.rotation.y = 0.0
 		queue_models.append(model)
+		queue_bubbles.append(_progress_icon(model, 2.12))
 	escort_model = PERSON.new()
 	add_child(escort_model)
 	escort_model.setup(Color("b49ac7"))
 	escort_model.visible = false
+	escort_bubble = _progress_icon(escort_model, 2.12)
 	bubble = BUBBLE.new()
 	add_child(bubble)
 	_make_stream()
 	service.changed.connect(_refresh)
+	service.dish_thrown.connect(_throw_dish)
+	service.guest_departed.connect(_depart_guest)
+	service.shift_reset.connect(_reset_views)
 	EventBus.resources_changed.connect(_refresh)
 	EventBus.hype_changed.connect(func(_value: float): _refresh())
 	service.start()
 
-func _order_icon(parent: Node3D, height: float) -> void:
-	var icon := Sprite3D.new()
-	icon.texture = BEER_ICON
-	icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	icon.pixel_size = 0.0045
-	icon.position.y = height
+func _progress_icon(parent: Node3D, height: float) -> MeshInstance3D:
+	var icon = PROGRESS.new()
 	parent.add_child(icon)
+	icon.position.y = height
+	return icon
+
+func _reset_views() -> void:
+	for model in item_models.values():
+		model.queue_free()
+	item_models.clear()
+	_last_items.clear()
+	_last_escort = -1
+	escort_model.hide()
+	_trail.clear()
+	for entry in departures:
+		entry.node.queue_free()
+	departures.clear()
+	_nearest = -1
+	_dropped = -1
+
+func _throw_dish(seat: int, id: int) -> void:
+	if not item_models.has(id):
+		return
+	var model = item_models[id]
+	var origin := _slot_position("seat:%d" % seat, 0) + Vector3.UP * 0.2
+	# Launch from the guest's table, toward the free aisle, never from the player.
+	model.release(origin, Vector3(0.35 if origin.x < 0.0 else -0.35, 0, 1).normalized())
+
+func _depart_guest(seat: int, _id: int) -> void:
+	var model = PERSON.new()
+	add_child(model)
+	model.setup(Color("b49ac7"))
+	model.position = guests[seat].position
+	var approach: Vector3 = targets[SEAT_START + seat].position
+	departures.append({"node": model, "path": [approach, Vector3(0, 0, approach.z), Vector3(0, 0, 7.8), Vector3(-2.5, 0, 12.8)]})
+
+func _update_departures(delta: float) -> void:
+	for i in range(departures.size() - 1, -1, -1):
+		var entry := departures[i]
+		var model: Node3D = entry.node
+		var path: Array = entry.path
+		model.position = model.position.move_toward(path[0], 3.0 * delta)
+		if model.position.distance_to(path[0]) < 0.02:
+			path.pop_front()
+		if path.is_empty():
+			model.queue_free()
+			departures.remove_at(i)
 
 func _make_player() -> void:
 	player = CharacterBody3D.new()
@@ -206,20 +256,63 @@ func _physics_process(delta: float) -> void:
 	player.rotation.y = camera_rig.rotation.y
 	player_model.visible = camera_rig.distance_to_player() > 0.70
 	_update_escort(delta)
+	_update_departures(delta)
 	_find_target()
 	service.advance(delta)
 
+## Only actionable candidates participate. Camera yaw never affects target choice.
+func _action_available(index: int) -> bool:
+	if index == targets.size() - 1:
+		return service.can_pick_guest()
+	if index == 0:
+		return service.can_rack_action()
+	if index == 1:
+		return service.can_barrel_action()
+	if index < SEAT_START:
+		return service.can_counter_action(index - 2)
+	return service.can_seat_action(index - SEAT_START) and (service.view().escort < 0 or escort_model.position.distance_to(player.position) <= 2.0)
+
+func _target_distance(index: int) -> float:
+	var point: Vector3 = targets[index].position
+	var pos := player.position
+	if pos.y > 1.15:
+		return INF
+	if index < 2:
+		var prop: Vector3 = room.get_node("Kitchen/Rack" if index == 0 else "Kitchen/Barrel").position
+		# Work face is +Z. Side/back and reaching across the counter are invalid.
+		if pos.z < prop.z + 0.65 or pos.z > -3.15 or absf(pos.x - prop.x) > 1.15:
+			return INF
+	elif index < SEAT_START:
+		# Both long faces of the counter are work surfaces; ends are not.
+		var dz := absf(pos.z - point.z)
+		if dz < 0.62 or dz > 1.65 or absf(pos.x - point.x) > 1.15:
+			return INF
+		return Vector2(pos.x - point.x, dz - 0.65).length()
+	elif index == targets.size() - 1:
+		if pos.z < 7.0:
+			return INF
+	else:
+		# Seat interaction is radial around the chair, not a single approach marker.
+		point = guests[index - SEAT_START].position
+	return Vector2(pos.x - point.x, pos.z - point.z).length()
+
 func _find_target() -> void:
+	var old := _nearest
 	_nearest = -1
 	_dropped = -1
 	var best := REACH
 	for i in targets.size():
-		var distance := Vector2(player.position.x - targets[i].position.x, player.position.z - targets[i].position.z).length()
-		if i >= 2 and i < SEAT_START:
-			distance = Vector2(player.position.x - targets[i].position.x, maxf(0.0, absf(player.position.z - targets[i].position.z) - 0.65)).length()
+		if not _action_available(i):
+			continue
+		var distance := _target_distance(i)
 		if distance <= best:
 			best = distance
 			_nearest = i
+	if old >= 0 and _action_available(old):
+		var old_distance := _target_distance(old)
+		if old_distance <= REACH and old_distance <= best + SWITCH_MARGIN:
+			best = old_distance
+			_nearest = old
 	if service.items.hand() >= 0 or service.view().escort >= 0:
 		return
 	for id in item_models:
@@ -227,7 +320,7 @@ func _find_target() -> void:
 		if model.location != "floor":
 			continue
 		var distance: float = player.position.distance_to(Vector3(model.position.x, 0, model.position.z))
-		if distance <= best:
+		if distance < best - (SWITCH_MARGIN if _nearest >= 0 else 0.0):
 			best = distance
 			_nearest = -1
 			_dropped = id
@@ -337,62 +430,25 @@ func _prompt(state: Dictionary) -> void:
 		return
 	if _dropped >= 0 and item_models.has(_dropped):
 		bubble.show_prompt("E", item_models[_dropped].position + Vector3.UP * 0.55)
-		return
-	if _nearest < 0:
+	elif _nearest < 0 or not _action_available(_nearest):
 		bubble.hide()
 		return
-	var hand: int = state.hand
-	var content: String = service.items.item(hand).get("content", "")
-	var action := ""
-	var height := 1.8
-	var pos: Vector3 = targets[_nearest].position
-	if _nearest == targets.size() - 1:
-		height = 2.2
-		if state.escort < 0 and hand < 0 and not state.queue.is_empty() and service._has_free_seat():
-			action = "E  ·  Взять гостя"
-	elif _nearest == 0:
-		if hand < 0:
-			action = "E  ·  Взять кружку" if service.items.at("rack") >= 0 else "Нет кружек"
-		elif content in ["empty", "dirty"]:
-			action = "E  ·  Вернуть кружку"
-	elif _nearest == 1:
-		if state.pour_left > 0:
-			action = "Розлив  ·  %.1f с" % state.pour_left
-		elif service.items.at("barrel") >= 0 and hand < 0:
-			action = "E  ·  Забрать пиво"
-		elif content == "empty" and service.items.at("barrel") < 0 and GameState.get_coins() >= int(_rules.supply_price):
-			action = "E  ·  Налить (%d мон.)" % _rules.supply_price
-		height = 2.45
-	elif _nearest < SEAT_START:
-		var occupied := service.items.at("counter:%d" % (_nearest - 2)) >= 0
-		if occupied and hand < 0:
-			action = "E  ·  Забрать"
-		elif not occupied and hand >= 0:
-			action = "E  ·  Поставить"
-	elif _nearest >= SEAT_START:
-		var seat := _nearest - SEAT_START
-		if state.escort >= 0 and state.tables[seat] < 0 and service.items.at("seat:%d" % seat) < 0:
-			action = "E  ·  Посадить" if escort_model.position.distance_to(player.position) <= 2.0 else "Подожди гостя"
-		elif state.escort < 0 and hand < 0 and service.items.at("seat:%d" % seat) >= 0:
-			action = "E  ·  Убрать кружку"
-		elif content == "beer" and state.tables[seat] > 0 and service.items.at("seat:%d" % seat) < 0:
-			action = "E  ·  Подать пиво"
-		height = 1.05
-	# Pin to physical prop instead of the player's reach marker.
-	if _nearest == 0:
-		pos = room.get_node("Kitchen/Rack").position
-		height = 1.7
-	elif _nearest == 1:
-		pos = room.get_node("Kitchen/Barrel").position
-		height = 2.65
-	elif _nearest < SEAT_START:
-		height = 1.65
-	elif _nearest != targets.size() - 1:
-		pos = guests[_nearest - SEAT_START].position
-		height = 2.25 if state.tables[_nearest - SEAT_START] >= 0 else 0.95
-	bubble.show_prompt("E" if action.begins_with("E") else "", pos + Vector3.UP * height)
+	else:
+		var pos: Vector3 = targets[_nearest].position
+		var height := 1.65
+		if _nearest == 0:
+			pos = room.get_node("Kitchen/Rack").position
+			height = 1.7
+		elif _nearest == 1:
+			pos = room.get_node("Kitchen/Barrel").position
+			height = 2.65
+		elif _nearest == targets.size() - 1:
+			height = 2.82
+		elif _nearest >= SEAT_START:
+			pos = guests[_nearest - SEAT_START].position
+			height = 2.48 if state.tables[_nearest - SEAT_START] >= 0 else 1.0
+		bubble.show_prompt("E", pos + Vector3.UP * height)
 	if bubble.visible:
-		# Do not draw a prompt over the player's capsule, even if the anchor is behind it.
 		var cam: Camera3D = camera_rig.camera
 		if cam.is_position_behind(bubble.position):
 			bubble.hide()
@@ -411,6 +467,8 @@ func _refresh() -> void:
 	var state := service.view()
 	for i in queue_models.size():
 		queue_models[i].visible = i < state.queue.size()
+		if queue_models[i].visible:
+			queue_bubbles[i].update_status("queue", state.irritation[state.queue[i]])
 	if state.escort != _last_escort:
 		_last_escort = state.escort
 		escort_model.visible = state.escort >= 0
@@ -418,8 +476,13 @@ func _refresh() -> void:
 		if escort_model.visible:
 			escort_model.position = entrance.position
 			_trail.append(Vector3(player.position.x, 0, player.position.z))
+	if state.escort >= 0:
+		escort_bubble.update_status("queue", state.irritation[state.escort])
 	for i in guests.size():
 		guests[i].visible = state.tables[i] >= 0
+		if guests[i].visible:
+			var ratio: float = 1.0 - state.tables[i] / float(_rules.drink_seconds) if state.drinking[i] else state.irritation[state.occupants[i]]
+			guest_bubbles[i].update_status("drink" if state.drinking[i] else "order", ratio)
 	if _last_items != state.items:
 		_sync_items(state)
 		_last_items = state.items

@@ -11,5 +11,8 @@
 	"queue_capacity": 6,
 	"initial_guests": 3,
 	"mug_count": 6,
-	"counter_slots": 3
+	"counter_slots": 3,
+	"irritation_seconds": 180.0,
+	"throw_threshold": 0.1,
+	"drink_seconds": 5.0
 }

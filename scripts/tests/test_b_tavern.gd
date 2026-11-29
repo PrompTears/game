@@ -39,7 +39,10 @@ func _run() -> void:
 	check(s.drop() and s.counter_action(0) and s.items.hand() == id, "drop then pick")
 	check(not s.pick_dropped(s.items.at("floor")), "occupied hand blocks pickup")
 	check(not s.seat_action(2) and s.seat_action(0), "serve occupied seat only")
-	check(s.items.at("seat:0") == id and s.items.item(id).content == "dirty", "dirty mug remains")
+	check(s.items.at("seat:0") == id and s.items.item(id).content == "beer" and s.view().drinking[0], "guest drinks at occupied seat")
+	check(not s.seat_action(0), "cannot steal drink")
+	s.advance(float(rules.drink_seconds))
+	check(s.items.at("seat:0") == id and s.items.item(id).content == "dirty", "calm guest leaves dirty mug")
 	check(not s.seat_guest(0) and s.seat_action(0) and s.rack_action(), "clear and return dirty mug")
 	check(state.get_coins() == coins - int(rules.supply_price) + int(rules.beer_price), "profit")
 	s.advance(float(rules.patience_seconds) + 1.0)
@@ -53,5 +56,24 @@ func _run() -> void:
 	check(s.rack_action() and not s.barrel_action() and s.items.hand() >= 0, "insufficient funds retains mug")
 	s.stop()
 	check(s.items.snapshot().is_empty() and not s.rack_action(), "stop clears items")
+	# Threshold boundaries, carried anger and drink-time independence.
+	for wait in [17.99, 18.0, 18.01]:
+		phases.start_new_game()
+		s.start()
+		var guest_id: int = s.view().queue[0]
+		s.advance(wait - float(rules.pour_seconds))
+		var queued: float = s.view().irritation[guest_id]
+		check(queued > 0.0 and s.pick_guest() and s.seat_guest(0), "queue accumulates irritation")
+		check(is_equal_approx(s.view().irritation[guest_id], queued), "anger survives seating")
+		check(s.rack_action() and s.barrel_action(), "prepare drink for threshold case")
+		s.advance(float(rules.pour_seconds))
+		check(s.barrel_action() and s.seat_action(0), "serve threshold guest")
+		var anger: float = s.view().irritation[guest_id]
+		s.advance(float(rules.drink_seconds) * 0.5)
+		check(is_equal_approx(s.view().irritation[guest_id], anger) and s.view().drinking[0], "anger freezes while drinking")
+		s.advance(float(rules.drink_seconds) * 0.5)
+		var thrown: bool = wait >= float(rules.irritation_seconds) * float(rules.throw_threshold)
+		check((s.items.at("floor") >= 0) == thrown and (s.items.at("seat:0") >= 0) != thrown, "throw boundary %.2f seconds" % wait)
+		check(s.view().tables[0] < 0 and not s.view().irritation.has(guest_id) and s.items.snapshot().size() == int(rules.mug_count), "depart and preserve item count")
 	print("B-TAVERN: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)
 	quit(0 if failures == 0 else 1)

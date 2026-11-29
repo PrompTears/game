@@ -52,3 +52,12 @@ func place(location: String) -> bool:
 func set_content(id: int, content: String) -> void:
 	if _items.has(id):
 		_items[id].content = content
+
+## Move a world item without passing through the player's hand.
+func move_world(id: int, source: String, destination: String) -> bool:
+	if not _items.has(id) or id == _hand or _items[id].location != source or destination == "hand":
+		return false
+	if destination not in ["rack", "floor"] and at(destination) >= 0:
+		return false
+	_items[id].location = destination
+	return true

@@ -69,11 +69,23 @@ func _run() -> void:
 	await _frames(45)
 	Input.action_release("move_back")
 	_check(player.position.x >= -6.55, "character cannot walk through wall")
-	# Check every station is reachable from its marker and has a valid action index.
+	# Geometry checks are independent of whether a contextual action is available.
 	for i in scene.targets.size():
 		player.position = scene.targets[i].position + (Vector3(0, 0, 0.9) if i >= 2 and i < 5 else Vector3.ZERO)
 		await _frames(3)
-		_check(scene._nearest == i, "interaction target %d" % i)
+		_check(scene._target_distance(i) <= scene.REACH, "reachable target %d" % i)
+	# Wrong side of the rack/barrel and across the counter.
+	for i in [0, 1]:
+		var prop: Vector3 = scene.room.get_node("Kitchen/Rack" if i == 0 else "Kitchen/Barrel").position
+		player.position = prop - Vector3(0, 0, 0.95)
+		_check(is_inf(scene._target_distance(i)), "station back blocked %d" % i)
+		player.position = prop + Vector3(1.2, 0, 0)
+		_check(is_inf(scene._target_distance(i)), "station side blocked %d" % i)
+	player.position = Vector3(0, 0, -1.7)
+	_check(is_inf(scene._target_distance(1)), "barrel unreachable across counter")
+	for z in [-3.5, -1.7]:
+		player.position = Vector3(-2.1, 0, z)
+		_check(scene._target_distance(3) <= scene.REACH, "counter accessible from either face")
 	# Interact at exterior queue and seat, then complete a full item cycle.
 	var state = root.get_node("GameState")
 	root.get_node("PhaseManager").start_new_game()
@@ -90,6 +102,11 @@ func _run() -> void:
 	_press_interact()
 	await _frames(3)
 	_check(scene.service.view().tables[0] > 0, "seat guest")
+	# Check radial chair access from front, back, and lateral side.
+	var chair: Vector3 = scene.guests[0].position
+	for offset in [Vector3(0,0,1.1), Vector3(0,0,-1.1), Vector3(-1.1,0,0)]:
+		player.position = chair + offset
+		_check(scene._target_distance(5) <= scene.REACH, "chair radial access")
 	for i in [0, 1, 1, 2, 2, 5]:
 		player.position = scene.targets[i].position + (Vector3(0, 0, 0.9) if i >= 2 and i < 5 else Vector3.ZERO)
 		await _frames(3)
@@ -98,6 +115,8 @@ func _run() -> void:
 		_press_interact()
 		await _frames(3)
 	_check(scene.service.view().served == 1 and state.get_coins() == coins - int(scene.service.rules().supply_price) + int(scene.service.rules().beer_price), "complete sale through input")
+	_check(scene.service.view().drinking[0], "guest stays to drink")
+	scene.service.advance(float(scene.service.rules().drink_seconds))
 	player.position = scene.targets[5].position
 	await _frames(3)
 	_press_interact()
@@ -107,6 +126,42 @@ func _run() -> void:
 	await _frames(100)
 	var model = scene.item_models[id]
 	_check(model.location == "floor" and not model.freeze and model.position.y > -0.1 and model.position.y < 0.5, "physical dropped item rests on floor")
+	# Angry guest throws from table, not player, and the mug remains recoverable.
+	scene.service.start()
+	scene.service.advance(20.0)
+	scene.service.pick_guest()
+	scene.service.seat_guest(0)
+	scene.service.rack_action()
+	scene.service.barrel_action()
+	scene.service.advance(float(scene.service.rules().pour_seconds))
+	scene.service.barrel_action()
+	scene.service.seat_action(0)
+	var thrown_id: int = scene.service.items.at("seat:0")
+	player.position = Vector3(0, 0, 7.8)
+	scene.service.advance(float(scene.service.rules().drink_seconds))
+	var thrown_model = scene.item_models[thrown_id]
+	_check(thrown_model.location == "floor" and not thrown_model.freeze and thrown_model.position.distance_to(scene.guests[0].position) < 3.0, "throw originates at guest table")
+	await _frames(100)
+	_check(thrown_model.position.y > -0.1 and thrown_model.position.y < 0.5, "thrown dish lands on floor")
+	# Two adjacent actionable seats: camera direction cannot change selection.
+	scene.service.start()
+	scene.service.pick_guest()
+	scene.escort_model.position = scene.guests[0].position
+	player.position = scene.guests[0].position + Vector3(0, 0, 1)
+	scene._find_target()
+	_check(scene._nearest == 5, "select first chair")
+	var midpoint: Vector3 = (scene.guests[0].position + scene.guests[1].position) * 0.5
+	player.position = midpoint + Vector3(0.05, 0, 0.9)
+	scene.escort_model.position = player.position
+	scene._find_target()
+	_check(scene._nearest == 5, "hysteresis keeps selected chair near midpoint")
+	rig.yaw += PI
+	scene._find_target()
+	_check(scene._nearest == 5, "camera rotation does not switch chair")
+	player.position = scene.guests[1].position + Vector3(0, 0, 1)
+	scene.escort_model.position = player.position
+	scene._find_target()
+	_check(scene._nearest == 6, "clearly closer chair wins")
 	scene.queue_free()
 	await process_frame
 	print("B-PREVIEW: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)
