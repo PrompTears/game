@@ -5,8 +5,10 @@
 	"beer_price": 8,
 	"stock_capacity": 12,
 	"pour_seconds": 2.0,
-	"arrival_seconds": 12.0,
-	"patience_seconds": 32.0,
+	"arrival_seconds": 8.0,
+	"patience_seconds": 55.0,
 	"hype_served": 5.0,
-	"hype_lost": 4.0
+	"hype_lost": 4.0,
+	"queue_capacity": 6,
+	"initial_guests": 3
 }

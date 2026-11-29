@@ -43,7 +43,7 @@ func _run() -> void:
 	Input.action_press("move_forward")
 	await _frames(20)
 	Input.action_release("move_forward")
-	_check(player.position.x > start.x + 0.5, "forward movement relative to initial camera yaw")
+	_check(player.position.z > start.z + 0.5, "forward movement relative to initial camera yaw")
 	await _frames(40)
 	_check(rig.global_position.distance_to(player.global_position + Vector3.UP * 1.45) < 0.05, "camera settles on moving target")
 	var old_yaw: float = rig.rotation.y
@@ -54,7 +54,7 @@ func _run() -> void:
 	rig.look_motion(Vector2(0, 100000))
 	_check(rig.pitch == rig.MIN_PITCH, "downward pitch clamps")
 	# Move against the west wall, looking east; camera should shorten instead of clipping.
-	player.position = Vector3(-4.90, 0, -0.35)
+	player.position = Vector3(-9.30, 0, -0.35)
 	rig.yaw = -PI / 2.0
 	rig.pitch = -0.32
 	await _frames(55)
@@ -62,7 +62,7 @@ func _run() -> void:
 	Input.action_press("move_back")
 	await _frames(45)
 	Input.action_release("move_back")
-	_check(player.position.x >= -5.10, "character cannot walk through wall")
+	_check(player.position.x >= -9.55, "character cannot walk through wall")
 	# Check every station is reachable from its marker and has a valid action index.
 	for i in scene.targets.size():
 		player.position = scene.targets[i].position
@@ -73,7 +73,27 @@ func _run() -> void:
 	root.get_node("PhaseManager").start_new_game()
 	scene.service.start()
 	var coins: int = state.get_coins()
-	for i in [0, 1, 2, 3]:
+	player.position = scene.entrance.position + Vector3(0, 0, -0.5)
+	await _frames(3)
+	_press_interact()
+	await _frames(3)
+	_check(scene.service.view().escort >= 0, "pickup at entrance")
+	# Walk from the queue to the near right-hand seat of table 3.
+	rig.yaw = 0.0
+	await _frames(45)
+	Input.action_press("move_left")
+	await _frames(50)
+	Input.action_release("move_left")
+	Input.action_press("move_forward")
+	await _frames(20)
+	Input.action_release("move_forward")
+	await _frames(40)
+	_check(scene.escort_model.position.distance_to(player.position) <= 2.0, "guest follows actual movement")
+	_check(scene._nearest == 8, "reach near seat on foot")
+	_press_interact()
+	await _frames(3)
+	_check(scene.service.view().tables[5] > 0 and scene.service.view().escort < 0, "seat guest through interaction")
+	for i in [0, 1, 2, 8]:
 		player.position = scene.targets[i].position
 		await _frames(3)
 		if i == 2:

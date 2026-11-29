@@ -15,11 +15,16 @@ var camera_rig: Node3D
 var targets: Array[Node3D] = []
 var guests: Array[Node3D] = []
 var guest_labels: Array[Label3D] = []
+var queue_models: Array[Node3D] = []
+var escort_model: Node3D
+var entrance: Node3D
+var _last_escort := -1
+var _trail: Array[Vector3] = []
 var hud: Label
 var hint: Label
 var mug: MeshInstance3D
 var counter_mug: MeshInstance3D
-var _message := "Подойди к закупке и нажми E."
+var _message := "Возьми первого гостя у входа."
 var _nearest := -1
 var _paused := false
 var _rules: Dictionary
@@ -30,8 +35,12 @@ func _ready() -> void:
 	PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
 	room = ROOM.instantiate()
 	add_child(room)
-	for path in ["Stations/Supply", "Stations/Stove", "Stations/Pass", "Tables/Table1", "Tables/Table2", "Tables/Table3"]:
+	for path in ["Stations/Supply", "Stations/Stove", "Stations/Pass"]:
 		targets.append(room.get_node(path))
+	for seat in room.get_node("Tables").get_children():
+		targets.append(seat)
+	entrance = room.get_node("Entrance")
+	targets.append(entrance)
 	_make_colliders()
 	_make_player()
 	counter_mug = _make_mug()
@@ -39,13 +48,14 @@ func _ready() -> void:
 	counter_mug.position = Vector3(0, 1.15, 0)
 	camera_rig = FOLLOW_CAMERA.new()
 	add_child(camera_rig)
+	camera_rig.yaw = PI
 	camera_rig.setup(player)
 	player.rotation.y = camera_rig.yaw
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	for i in 3:
+	for i in range(targets.size() - 4):
 		var guest := Node3D.new()
 		add_child(guest)
-		guest.position = room.get_node("Furniture/Table%d" % (i + 1)).position + Vector3(-1.03, 0, 0)
+		guest.position = targets[i + 3].position - Vector3(0, 0, 1.15)
 		var person = PERSON.new()
 		guest.add_child(person)
 		person.setup(Color("b49ac7"), true)
@@ -59,8 +69,18 @@ func _ready() -> void:
 		guests.append(guest)
 		guest_labels.append(label)
 	_make_hud()
-	service = SERVICE.new(GameState, 3)
+	service = SERVICE.new(GameState, guests.size())
 	_rules = service.rules()
+	for i in int(_rules.queue_capacity):
+		var model = PERSON.new()
+		add_child(model)
+		model.setup(Color("b49ac7"))
+		model.position = entrance.position + Vector3(i * 0.85, 0, 0)
+		queue_models.append(model)
+	escort_model = PERSON.new()
+	add_child(escort_model)
+	escort_model.setup(Color("b49ac7"))
+	escort_model.visible = false
 	service.changed.connect(_refresh)
 	EventBus.resources_changed.connect(_refresh)
 	EventBus.hype_changed.connect(func(_value: float): _refresh())
@@ -72,7 +92,7 @@ func _make_player() -> void:
 	player.collision_layer = 2
 	player.collision_mask = 1
 	add_child(player)
-	player.position = Vector3(-2.55, 0, -0.45)
+	player.position = Vector3(0, 0, 6.3)
 	var collision := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
 	shape.radius = RADIUS
@@ -121,13 +141,13 @@ func _box(pos: Vector3, size: Vector3) -> void:
 	body.add_child(col)
 
 func _make_colliders() -> void:
-	_box(Vector3(-5.45, 1.7, 0), Vector3(0.3, 3.4, 7.6))
-	_box(Vector3(5.45, 1.7, 0), Vector3(0.3, 3.4, 7.6))
-	_box(Vector3(0, 1.7, -3.65), Vector3(11.2, 3.4, 0.3))
-	_box(Vector3(0, 1.7, 3.65), Vector3(11.2, 3.4, 0.3))
-	_box(Vector3(0, 3.55, 0), Vector3(11.2, 0.3, 7.6))
-	for i in 3:
-		var pos: Vector3 = room.get_node("Furniture/Table%d" % (i + 1)).position
+	for wall in room.get_node("Room").get_children():
+		if wall.name != "Floor":
+			_box(wall.position, wall.scale)
+	# Invisible boundary at the entrance: the prototype has no exterior yet.
+	_box(Vector3(0, 1.7, 9.95), Vector3(2.6, 3.4, 0.1))
+	for table in room.get_node("Furniture").get_children():
+		var pos: Vector3 = table.position
 		_box(pos + Vector3(0, 0.5, 0), Vector3(2.5, 1.0, 1.33))
 	for path in ["Kitchen/Supply", "Kitchen/Stove", "Kitchen/Pass"]:
 		var pos: Vector3 = room.get_node(path).position
@@ -205,6 +225,7 @@ func _physics_process(delta: float) -> void:
 		if distance <= best:
 			best = distance
 			_nearest = i
+	_update_escort(delta)
 	service.advance(delta)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -225,7 +246,29 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif not _paused and event.is_action_pressed("interact") and not event.is_echo():
 		_interact()
 
+func _update_escort(delta: float) -> void:
+	if not escort_model.visible:
+		return
+	# Follow the player's actual route rather than cutting across furniture.
+	if _trail.is_empty() or _trail.back().distance_to(player.position) > 0.3:
+		_trail.append(player.position)
+	while _trail.size() > 1 and escort_model.position.distance_to(_trail[0]) < 0.15:
+		_trail.pop_front()
+	if not _trail.is_empty() and (_trail.size() > 4 or escort_model.position.distance_to(player.position) > 0.9):
+		escort_model.position = escort_model.position.move_toward(_trail[0], SPEED * 1.2 * delta)
+
 func _interact() -> void:
+	if _nearest == targets.size() - 1:
+		_message = "Гость следует за тобой." if service.pick_guest() else "Нет свободных мест, гостей или руки заняты."
+		_refresh()
+		return
+	if _nearest >= 3 and service.view().escort >= 0:
+		if escort_model.position.distance_to(player.position) > 2.0:
+			_message = "Подожди гостя."
+		else:
+			_message = "Гость сел." if service.seat_guest(_nearest - 3) else "Место занято."
+		_refresh()
+		return
 	match _nearest:
 		0: _message = "Пиво закуплено." if service.buy() else "Не хватает денег или склад заполнен."
 		1: _message = "Начат розлив." if service.pour() else "Нет запаса или кружка уже занята."
@@ -238,6 +281,15 @@ func _refresh() -> void:
 	if service == null or hud == null:
 		return
 	var state := service.view()
+	for i in queue_models.size():
+		queue_models[i].visible = i < state.queue.size()
+	if state.escort != _last_escort:
+		_last_escort = state.escort
+		escort_model.visible = state.escort >= 0
+		_trail.clear()
+		if escort_model.visible:
+			escort_model.position = entrance.position
+			_trail.append(player.position)
 	for i in guests.size():
 		var patience: float = state.tables[i]
 		guests[i].visible = patience >= 0
@@ -252,9 +304,18 @@ func _refresh() -> void:
 		station = "Готово — забери на выдаче"
 	elif state.pour_left > 0:
 		station = "Розлив: %.1f с" % state.pour_left
-	hud.text = "Монеты: %d  •  Запас: %d\nHype: %.0f / 100\nПродано: %d  •  Ушло: %d\n%s\nЗакупка: %d / продажа: %d" % [GameState.get_coins(), GameState.get_ingredients().get(_rules.ingredient_id, 0), GameState.get_hype(), state.served, state.lost, station, _rules.supply_price, _rules.beer_price]
-	var names := ["Купить пиво (%d монет)" % _rules.supply_price, "Налить кружку", "Забрать кружку", "Обслужить стол 1", "Обслужить стол 2", "Обслужить стол 3"]
-	hint.text = ("ПАУЗА\n" if _paused else ("E — %s\n" % names[_nearest] if _nearest >= 0 else "Подойди к точке\n")) + _message
+	hud.text = "Монеты: %d  •  Запас: %d\nHype: %.0f / 100\nОчередь: %d  •  Места: %d/%d\nПродано: %d  •  Ушло: %d\n%s\nЗакупка: %d / продажа: %d" % [GameState.get_coins(), GameState.get_ingredients().get(_rules.ingredient_id, 0), GameState.get_hype(), state.queue.size(), guests.size() - state.tables.count(-1.0), guests.size(), state.served, state.lost, station, _rules.supply_price, _rules.beer_price]
+	var action := "Подойди к входу или станции"
+	if _nearest == targets.size() - 1:
+		action = "E — Взять первого гостя"
+	elif _nearest >= 3:
+		var seat := _nearest - 3
+		action = "E — Посадить гостя" if state.escort >= 0 else "E — Подать пиво"
+		if state.escort >= 0 and state.tables[seat] >= 0:
+			action = "Место занято"
+	elif _nearest >= 0:
+		action = ["E — Купить пиво", "E — Налить кружку", "E — Забрать кружку"][_nearest]
+	hint.text = ("ПАУЗА" if _paused else action) + "\n" + _message
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

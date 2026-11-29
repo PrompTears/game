@@ -71,55 +71,81 @@ environment = SubResource("Env")
 
 [node name="Floor" type="MeshInstance3D" parent="Room"]
 position = Vector3(0, -0.16, 0)
-scale = Vector3(11.2, 0.32, 7.6)
+scale = Vector3(20, 0.32, 20)
 mesh = SubResource("Box")
 material_override = SubResource("Floor")
 
 [node name="LeftWall" type="MeshInstance3D" parent="Room"]
-position = Vector3(-5.45, 1.7, 0)
-scale = Vector3(0.3, 3.4, 7.6)
+position = Vector3(-9.85, 1.7, 0)
+scale = Vector3(0.3, 3.4, 20)
 mesh = SubResource("Box")
 material_override = SubResource("Wall")
 
 [node name="RightWall" type="MeshInstance3D" parent="Room"]
-position = Vector3(5.45, 1.7, 0)
-scale = Vector3(0.3, 3.4, 7.6)
+position = Vector3(9.85, 1.7, 0)
+scale = Vector3(0.3, 3.4, 20)
 mesh = SubResource("Box")
 material_override = SubResource("Wall")
 
 [node name="BackWall" type="MeshInstance3D" parent="Room"]
-position = Vector3(0, 1.7, -3.65)
-scale = Vector3(11.2, 3.4, 0.3)
+position = Vector3(0, 1.7, -9.85)
+scale = Vector3(20, 3.4, 0.3)
 mesh = SubResource("Box")
 material_override = SubResource("Wall")
 
-[node name="FrontWall" type="MeshInstance3D" parent="Room"]
-position = Vector3(0, 1.7, 3.65)
-scale = Vector3(11.2, 3.4, 0.3)
+[node name="FrontLeft" type="MeshInstance3D" parent="Room"]
+position = Vector3(-5.65, 1.7, 9.85)
+scale = Vector3(8.7, 3.4, 0.3)
 mesh = SubResource("Box")
 material_override = SubResource("Wall")
 
-[node name="Ceiling" type="MeshInstance3D" parent="Room"]
-position = Vector3(0, 3.55, 0)
-scale = Vector3(11.2, 0.3, 7.6)
+[node name="FrontRight" type="MeshInstance3D" parent="Room"]
+position = Vector3(5.65, 1.7, 9.85)
+scale = Vector3(8.7, 3.4, 0.3)
 mesh = SubResource("Box")
-material_override = SubResource("Ceiling")
+material_override = SubResource("Wall")
+
+[node name="Entrance" type="Marker3D" parent="."]
+position = Vector3(0, 0, 8.3)
+
+[node name="Sign" type="Label3D" parent="Entrance"]
+position = Vector3(0, 2.35, 0)
+billboard = 1
+text = "Очередь"
+font_size = 48
+outline_size = 8
+pixel_size = 0.004
 
 [node name="Tables" type="Node3D" parent="."]
 
-[node name="Table1" type="Marker3D" parent="Tables"]
-position = Vector3(-3.45, 0, 2.42)
+[node name="Seat1Left" type="Marker3D" parent="Tables"]
+position = Vector3(-6.03, 0, 0.1499999999999999)
 
-[node name="Table2" type="Marker3D" parent="Tables"]
-position = Vector3(0, 0, 2.42)
+[node name="Seat1Right" type="Marker3D" parent="Tables"]
+position = Vector3(-3.9699999999999998, 0, 0.1499999999999999)
 
-[node name="Table3" type="Marker3D" parent="Tables"]
-position = Vector3(3.45, 0, 2.42)
+[node name="Seat2Left" type="Marker3D" parent="Tables"]
+position = Vector3(3.9699999999999998, 0, 0.1499999999999999)
+
+[node name="Seat2Right" type="Marker3D" parent="Tables"]
+position = Vector3(6.03, 0, 0.1499999999999999)
+
+[node name="Seat3Left" type="Marker3D" parent="Tables"]
+position = Vector3(-6.03, 0, 6.15)
+
+[node name="Seat3Right" type="Marker3D" parent="Tables"]
+position = Vector3(-3.9699999999999998, 0, 6.15)
+
+[node name="Seat4Left" type="Marker3D" parent="Tables"]
+position = Vector3(3.9699999999999998, 0, 6.15)
+
+[node name="Seat4Right" type="Marker3D" parent="Tables"]
+position = Vector3(6.03, 0, 6.15)
 
 [node name="Furniture" type="Node3D" parent="."]
 
 [node name="Table1" type="Node3D" parent="Furniture"]
-position = Vector3(-3.45, 0, 1.12)
+position = Vector3(-5, 0, -1)
 
 [node name="Top" type="MeshInstance3D" parent="Furniture/Table1"]
 position = Vector3(0, 0.82, 0)
@@ -171,8 +197,9 @@ font_size = 42
 outline_size = 8
 pixel_size = 0.0045
 
+
 [node name="Table2" type="Node3D" parent="Furniture"]
-position = Vector3(0, 0, 1.12)
+position = Vector3(5, 0, -1)
 
 [node name="Top" type="MeshInstance3D" parent="Furniture/Table2"]
 position = Vector3(0, 0.82, 0)
@@ -224,8 +251,9 @@ font_size = 42
 outline_size = 8
 pixel_size = 0.0045
 
+
 [node name="Table3" type="Node3D" parent="Furniture"]
-position = Vector3(3.45, 0, 1.12)
+position = Vector3(-5, 0, 5)
 
 [node name="Top" type="MeshInstance3D" parent="Furniture/Table3"]
 position = Vector3(0, 0.82, 0)
@@ -277,21 +305,75 @@ font_size = 42
 outline_size = 8
 pixel_size = 0.0045
 
+
+[node name="Table4" type="Node3D" parent="Furniture"]
+position = Vector3(5, 0, 5)
+
+[node name="Top" type="MeshInstance3D" parent="Furniture/Table4"]
+position = Vector3(0, 0.82, 0)
+scale = Vector3(1.35, 0.14, 1.22)
+mesh = SubResource("Cylinder")
+material_override = SubResource("Table")
+
+[node name="Stem" type="MeshInstance3D" parent="Furniture/Table4"]
+position = Vector3(0, 0.41, 0)
+scale = Vector3(0.3, 0.82, 0.3)
+mesh = SubResource("Cylinder")
+material_override = SubResource("Base")
+
+[node name="Foot" type="MeshInstance3D" parent="Furniture/Table4"]
+position = Vector3(0, 0.06, 0)
+scale = Vector3(0.68, 0.12, 0.68)
+mesh = SubResource("Cylinder")
+material_override = SubResource("Base")
+
+[node name="SeatLeft" type="MeshInstance3D" parent="Furniture/Table4"]
+position = Vector3(-1.03, 0.44, 0)
+scale = Vector3(0.43, 0.12, 0.56)
+mesh = SubResource("Cylinder")
+material_override = SubResource("Seat")
+
+[node name="SeatStemLeft" type="MeshInstance3D" parent="Furniture/Table4"]
+position = Vector3(-1.03, 0.22, 0)
+scale = Vector3(0.26, 0.44, 0.26)
+mesh = SubResource("Cylinder")
+material_override = SubResource("Base")
+
+[node name="SeatRight" type="MeshInstance3D" parent="Furniture/Table4"]
+position = Vector3(1.03, 0.44, 0)
+scale = Vector3(0.43, 0.12, 0.56)
+mesh = SubResource("Cylinder")
+material_override = SubResource("Seat")
+
+[node name="SeatStemRight" type="MeshInstance3D" parent="Furniture/Table4"]
+position = Vector3(1.03, 0.22, 0)
+scale = Vector3(0.26, 0.44, 0.26)
+mesh = SubResource("Cylinder")
+material_override = SubResource("Base")
+
+[node name="Sign" type="Label3D" parent="Furniture/Table4"]
+position = Vector3(0, 1.16, 0)
+billboard = 1
+text = "Стол 4"
+font_size = 42
+outline_size = 8
+pixel_size = 0.0045
+
 [node name="Stations" type="Node3D" parent="."]
 
 [node name="Supply" type="Marker3D" parent="Stations"]
-position = Vector3(-1.85, 0, -1.45)
+position = Vector3(-5.0, 0, -6.3)
 
 [node name="Stove" type="Marker3D" parent="Stations"]
-position = Vector3(0.95, 0, -1.45)
+position = Vector3(0.0, 0, -6.3)
 
 [node name="Pass" type="Marker3D" parent="Stations"]
-position = Vector3(3.75, 0, -1.45)
+position = Vector3(5.0, 0, -6.3)
 
 [node name="Kitchen" type="Node3D" parent="."]
 
 [node name="Supply" type="Node3D" parent="Kitchen"]
-position = Vector3(-1.85, 0, -2.75)
+position = Vector3(-5.0, 0, -7.6)
 
 [node name="Body" type="MeshInstance3D" parent="Kitchen/Supply"]
 position = Vector3(0, 0.47, 0)
@@ -314,7 +396,7 @@ outline_size = 8
 pixel_size = 0.0045
 
 [node name="Stove" type="Node3D" parent="Kitchen"]
-position = Vector3(0.95, 0, -2.75)
+position = Vector3(0.0, 0, -7.6)
 
 [node name="Body" type="MeshInstance3D" parent="Kitchen/Stove"]
 position = Vector3(0, 0.47, 0)
@@ -343,7 +425,7 @@ mesh = SubResource("Cylinder")
 material_override = SubResource("Dark")
 
 [node name="Pass" type="Node3D" parent="Kitchen"]
-position = Vector3(3.75, 0, -2.75)
+position = Vector3(5.0, 0, -7.6)
 
 [node name="Body" type="MeshInstance3D" parent="Kitchen/Pass"]
 position = Vector3(0, 0.47, 0)
@@ -365,28 +447,7 @@ font_size = 42
 outline_size = 8
 pixel_size = 0.0045
 
-[node name="Lights" type="Node3D" parent="."]
-
-[node name="Light0" type="OmniLight3D" parent="Lights"]
-position = Vector3(-3.6, 2.92, 0)
-light_color = Color(1.0000, 0.9569, 0.8863, 1)
-light_energy = 1.0
-omni_range = 5.8
-light_size = 0.25
-shadow_enabled = true
-
-[node name="Light1" type="OmniLight3D" parent="Lights"]
-position = Vector3(0, 2.92, 0)
-light_color = Color(1.0000, 0.9569, 0.8863, 1)
-light_energy = 1.0
-omni_range = 5.8
-light_size = 0.25
-shadow_enabled = true
-
-[node name="Light2" type="OmniLight3D" parent="Lights"]
-position = Vector3(3.6, 2.92, 0)
-light_color = Color(1.0000, 0.9569, 0.8863, 1)
-light_energy = 1.0
-omni_range = 5.8
-light_size = 0.25
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-55, -35, 0)
+light_energy = 0.8
 shadow_enabled = true
