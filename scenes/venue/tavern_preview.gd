@@ -1,0 +1,256 @@
+extends Node3D
+## Temporary B-side controller for testing the tavern without A's player scene.
+const ROOM = preload("res://scenes/venue/TavernRoom.tscn")
+const SERVICE = preload("res://scripts/systems/tavern_service.gd")
+const FOLLOW_CAMERA = preload("res://scenes/venue/tavern_follow_camera.gd")
+const PERSON = preload("res://scenes/venue/tavern_person.gd")
+const SPEED := 4.8
+const REACH := 1.25
+const RADIUS := 0.26
+var service: TavernService
+var room: Node3D
+var player: CharacterBody3D
+var player_model: Node3D
+var camera_rig: Node3D
+var targets: Array[Node3D] = []
+var guests: Array[Node3D] = []
+var guest_labels: Array[Label3D] = []
+var hud: Label
+var hint: Label
+var mug: MeshInstance3D
+var counter_mug: MeshInstance3D
+var _message := "Подойди к закупке и нажми E."
+var _nearest := -1
+var _paused := false
+var _rules: Dictionary
+
+func _ready() -> void:
+	PhaseManager.start_new_game()
+	PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
+	room = ROOM.instantiate()
+	add_child(room)
+	for path in ["Stations/Supply", "Stations/Stove", "Stations/Pass", "Tables/Table1", "Tables/Table2", "Tables/Table3"]:
+		targets.append(room.get_node(path))
+	_make_colliders()
+	_make_player()
+	counter_mug = _make_mug()
+	room.get_node("Kitchen/Pass").add_child(counter_mug)
+	counter_mug.position = Vector3(0, 1.15, 0)
+	camera_rig = FOLLOW_CAMERA.new()
+	add_child(camera_rig)
+	camera_rig.setup(player)
+	player.rotation.y = camera_rig.yaw
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	for i in 3:
+		var guest := Node3D.new()
+		add_child(guest)
+		guest.position = room.get_node("Furniture/Table%d" % (i + 1)).position + Vector3(-1.03, 0, 0)
+		var person = PERSON.new()
+		guest.add_child(person)
+		person.setup([Color("874b38"), Color("59644b"), Color("526179")][i], false, true)
+		person.rotation.y = -PI / 2.0
+		var label := Label3D.new()
+		label.position.y = 1.8
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.font_size = 34
+		label.outline_size = 8
+		guest.add_child(label)
+		guests.append(guest)
+		guest_labels.append(label)
+	_make_hud()
+	service = SERVICE.new(GameState, 3)
+	_rules = service.rules()
+	service.changed.connect(_refresh)
+	EventBus.resources_changed.connect(_refresh)
+	EventBus.hype_changed.connect(func(_value: float): _refresh())
+	service.start()
+
+func _make_player() -> void:
+	player = CharacterBody3D.new()
+	player.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	player.collision_layer = 2
+	player.collision_mask = 1
+	add_child(player)
+	player.position = Vector3(-2.55, 0, -0.45)
+	var collision := CollisionShape3D.new()
+	var shape := CapsuleShape3D.new()
+	shape.radius = RADIUS
+	shape.height = 1.75
+	collision.shape = shape
+	collision.position.y = 0.875
+	player.add_child(collision)
+	player_model = PERSON.new()
+	player.add_child(player_model)
+	player_model.setup(Color("315b58"), true)
+	mug = _make_mug()
+	mug.position = Vector3(0, -0.46, -0.10)
+	player_model.arms[1].add_child(mug)
+
+func _make_mug() -> MeshInstance3D:
+	var cup := MeshInstance3D.new()
+	var cylinder := CylinderMesh.new()
+	cylinder.top_radius = 0.12
+	cylinder.bottom_radius = 0.12
+	cylinder.height = 0.22
+	cup.mesh = cylinder
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("e5aa48")
+	cup.material_override = mat
+	var foam := MeshInstance3D.new()
+	var top := CylinderMesh.new()
+	top.top_radius = 0.12
+	top.bottom_radius = 0.12
+	top.height = 0.035
+	foam.mesh = top
+	foam.position.y = 0.115
+	var cream := StandardMaterial3D.new()
+	cream.albedo_color = Color("f2dfb0")
+	foam.material_override = cream
+	cup.add_child(foam)
+	return cup
+
+func _box(pos: Vector3, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	add_child(body)
+	body.position = pos
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	body.add_child(col)
+
+func _make_colliders() -> void:
+	_box(Vector3(-5.45, 1.7, 0), Vector3(0.3, 3.4, 7.6))
+	_box(Vector3(5.45, 1.7, 0), Vector3(0.3, 3.4, 7.6))
+	_box(Vector3(0, 1.7, -3.65), Vector3(11.2, 3.4, 0.3))
+	_box(Vector3(0, 1.7, 3.65), Vector3(11.2, 3.4, 0.3))
+	_box(Vector3(0, 3.55, 0), Vector3(11.2, 0.3, 7.6))
+	for i in 3:
+		var pos: Vector3 = room.get_node("Furniture/Table%d" % (i + 1)).position
+		_box(pos + Vector3(0, 0.5, 0), Vector3(2.5, 1.0, 1.33))
+	for path in ["Kitchen/Supply", "Kitchen/Stove", "Kitchen/Pass"]:
+		var pos: Vector3 = room.get_node(path).position
+		_box(pos + Vector3(0, 0.55, 0), Vector3(1.85, 1.1, 1.05))
+
+func _make_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var panel := PanelContainer.new()
+	layer.add_child(panel)
+	panel.offset_left = 16
+	panel.offset_top = 16
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.12, 0.08, 0.05, 0.84)
+	style.border_color = Color("aa8050")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	panel.add_theme_stylebox_override("panel", style)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 16)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	margin.add_child(box)
+	var title := Label.new()
+	title.text = "ТРАКТИР  /  ПИВО"
+	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_color_override("font_color", Color("e3bc7b"))
+	box.add_child(title)
+	hud = Label.new()
+	hud.add_theme_font_size_override("font_size", 15)
+	box.add_child(hud)
+	var prompt := PanelContainer.new()
+	layer.add_child(prompt)
+	prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	prompt.offset_left = -250
+	prompt.offset_right = 250
+	prompt.offset_top = -96
+	prompt.offset_bottom = -48
+	prompt.add_theme_stylebox_override("panel", style)
+	hint = Label.new()
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prompt.add_child(hint)
+	var help := Label.new()
+	layer.add_child(help)
+	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	help.offset_left = -340
+	help.offset_right = 340
+	help.offset_top = -36
+	help.offset_bottom = -12
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help.add_theme_constant_override("outline_size", 5)
+	help.text = "WASD — движение   •   Мышь — обзор   •   E — действие   •   Esc — пауза   •   R — сброс"
+
+func _physics_process(delta: float) -> void:
+	if _paused:
+		return
+	var direction := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	player.velocity = camera_rig.move_direction(direction) * SPEED
+	player.rotation.y = camera_rig.rotation.y
+	player.move_and_slide()
+	camera_rig.follow(delta)
+	player.rotation.y = camera_rig.rotation.y
+	player_model.walk(delta, player.get_real_velocity().length_squared() > 0.1, service.view().carrying)
+	player_model.visible = camera_rig.distance_to_player() > 0.70
+	_nearest = -1
+	var best := REACH
+	for i in targets.size():
+		var distance := player.position.distance_to(targets[i].position)
+		if distance <= best:
+			best = distance
+			_nearest = i
+	service.advance(delta)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and not _paused and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		camera_rig.look_motion(event.relative)
+	elif event.is_action_pressed("pause") and not event.is_echo():
+		_paused = not _paused
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _paused else Input.MOUSE_MODE_CAPTURED
+		_refresh()
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
+		PhaseManager.start_new_game()
+		PhaseManager.go_to_phase(PhaseManager.Phase.TAVERN)
+		service.start()
+		_paused = false
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_message = "Новая смена."
+		_refresh()
+	elif not _paused and event.is_action_pressed("interact") and not event.is_echo():
+		_interact()
+
+func _interact() -> void:
+	match _nearest:
+		0: _message = "Пиво закуплено." if service.buy() else "Не хватает денег или склад заполнен."
+		1: _message = "Начат розлив." if service.pour() else "Нет запаса или кружка уже занята."
+		2: _message = "Кружка в руках." if service.take() else "Нет готовой кружки."
+		-1: _message = "Подойди ближе к станции или столу."
+		_: _message = "Гость обслужен." if service.serve(_nearest - 3) else "Нужна кружка и ожидающий гость."
+	_refresh()
+
+func _refresh() -> void:
+	if service == null or hud == null:
+		return
+	var state := service.view()
+	for i in guests.size():
+		var patience: float = state.tables[i]
+		guests[i].visible = patience >= 0
+		guest_labels[i].text = "Пиво • %d с" % ceili(patience)
+		guest_labels[i].modulate = Color("f0b45e") if patience < 10 else Color.WHITE
+	mug.visible = state.carrying
+	counter_mug.visible = state.beer_ready
+	var station := "Свободен"
+	if state.carrying:
+		station = "Кружка в руках"
+	elif state.beer_ready:
+		station = "Готово — забери на выдаче"
+	elif state.pour_left > 0:
+		station = "Розлив: %.1f с" % state.pour_left
+	hud.text = "Монеты: %d  •  Запас: %d\nHype: %.0f / 100\nПродано: %d  •  Ушло: %d\n%s\nЗакупка: %d / продажа: %d" % [GameState.get_coins(), GameState.get_ingredients().get(_rules.ingredient_id, 0), GameState.get_hype(), state.served, state.lost, station, _rules.supply_price, _rules.beer_price]
+	var names := ["Купить пиво (%d монет)" % _rules.supply_price, "Налить кружку", "Забрать кружку", "Обслужить стол 1", "Обслужить стол 2", "Обслужить стол 3"]
+	hint.text = ("ПАУЗА\n" if _paused else ("E — %s\n" % names[_nearest] if _nearest >= 0 else "Подойди к точке\n")) + _message
+
+func _exit_tree() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

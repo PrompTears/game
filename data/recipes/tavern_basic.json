@@ -1,0 +1,12 @@
+{
+	"name": "Пиво",
+	"ingredient_id": "beer",
+	"supply_price": 3,
+	"beer_price": 8,
+	"stock_capacity": 12,
+	"pour_seconds": 2.0,
+	"arrival_seconds": 12.0,
+	"patience_seconds": 32.0,
+	"hype_served": 5.0,
+	"hype_lost": 4.0
+}
