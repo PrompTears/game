@@ -282,6 +282,20 @@ func _run() -> void:
 	_check(not scene.service.seat_broken(0), "full hold repairs furniture")
 	e.pressed = false
 	scene._unhandled_input(e)
+	# Style presets are visual only and can be toggled without losing state.
+	var before_style: Dictionary = scene.service.view()
+	var before_player: Vector3 = player.position
+	var before_height: float = scene.player_model._body.mesh.height
+	var head: MeshInstance3D = scene.player_model._parts[0].node
+	var smooth_mesh: Mesh = head.mesh
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_F2
+	key.pressed = true
+	scene._unhandled_input(key)
+	_check(scene.polygonal_style and head.mesh != smooth_mesh, "F2 switches to actual faceted geometry")
+	_check(scene.service.view() == before_style and player.position == before_player and scene.player_model._body.mesh.height == before_height, "style switch preserves gameplay and dimensions")
+	scene._unhandled_input(key)
+	_check(not scene.polygonal_style and head.mesh == smooth_mesh, "switch back reuses cached soft geometry")
 	scene.queue_free()
 	await process_frame
 	print("B-PREVIEW: ", "ALL OK" if failures == 0 else "%d FAILED" % failures)

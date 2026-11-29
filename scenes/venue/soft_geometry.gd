@@ -2,9 +2,9 @@ extends RefCounted
 ## Shared, dimension-aware bevel meshes: smooth normals and actual rounded silhouettes.
 static var _cache: Dictionary = {}
 
-static func rounded_box(size: Vector3, bevel: float) -> ArrayMesh:
+static func rounded_box(size: Vector3, bevel: float, subdivisions: int = 3) -> ArrayMesh:
 	var radius := minf(bevel, minf(size.x, minf(size.y, size.z)) * 0.49)
-	var key := str(size) + ":" + str(radius)
+	var key := str(size) + ":" + str(radius) + ":" + str(subdivisions)
 	if _cache.has(key):
 		return _cache[key]
 	var half := size * 0.5
@@ -19,8 +19,8 @@ static func rounded_box(size: Vector3, bevel: float) -> ArrayMesh:
 		var a := half.dot(u.abs())
 		var b := half.dot(v.abs())
 		var depth := half.dot(normal.abs())
-		var us := _samples(a, radius)
-		var vs := _samples(b, radius)
+		var us := _samples(a, radius, subdivisions)
+		var vs := _samples(b, radius, subdivisions)
 		for y in vs:
 			for x in us:
 				var p := normal * depth + u * x + v * y
@@ -39,10 +39,10 @@ static func rounded_box(size: Vector3, bevel: float) -> ArrayMesh:
 	_cache[key] = mesh
 	return mesh
 
-static func _samples(half: float, radius: float) -> PackedFloat32Array:
+static func _samples(half: float, radius: float, subdivisions: int) -> PackedFloat32Array:
 	var values := PackedFloat32Array()
-	for i in range(4):
-		values.append(-half + radius * i / 3.0)
-	for i in range(4):
-		values.append(half - radius + radius * i / 3.0)
+	for i in range(subdivisions + 1):
+		values.append(-half + radius * i / float(subdivisions))
+	for i in range(subdivisions + 1):
+		values.append(half - radius + radius * i / float(subdivisions))
 	return values

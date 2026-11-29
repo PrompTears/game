@@ -64,6 +64,8 @@ var _last_upgrades: Dictionary = {}
 var _shop_marker: Label3D
 var charge_meter: ProgressBar
 var second_stream: MeshInstance3D
+var polygonal_style := false
+var _style_label: Label
 const EXTRA_RACK_POS := Vector3(-5.65, 0, -5.6)
 const EXTRA_BARREL_POS := Vector3(2.5, 0, -5.6)
 
@@ -100,6 +102,7 @@ func _ready() -> void:
 		var guest = PERSON.new()
 		add_child(guest)
 		guest.position = targets[i + SEAT_START].position - Vector3(0, 0, 1.15)
+		guest.rotation.y = -PI / 2.0 if i % 2 == 0 else PI / 2.0
 		guest.setup(Color("b49ac7"), true, 1.0, float(_rules.guest_height))
 		var tip := Label3D.new()
 		tip.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -143,7 +146,32 @@ func _ready() -> void:
 	_make_shop()
 	service.payment_spawned.connect(_spawn_payment)
 	service.tip_awarded.connect(_show_tip)
+	room.register_style_props(room)
+	_make_style_label()
+	set_polygonal_style(false)
 	service.prepare()
+
+func _make_style_label() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_style_label = Label.new()
+	layer.add_child(_style_label)
+	_style_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_style_label.offset_left = -240
+	_style_label.offset_right = -16
+	_style_label.offset_top = 12
+	_style_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_style_label.add_theme_font_size_override("font_size", 15)
+	_style_label.add_theme_color_override("font_color", Color("f7f2e4"))
+	_style_label.add_theme_constant_override("outline_size", 5)
+
+func set_polygonal_style(value: bool) -> void:
+	polygonal_style = value
+	room.set_polygonal(value)
+	for person in get_tree().get_nodes_in_group("tavern_person_visual"):
+		if is_ancestor_of(person):
+			person.set_polygonal(value)
+	_style_label.text = "F2 · Low-poly" if value else "F2 · Пластилин"
 
 func _ratio(state: Dictionary, id: int) -> float:
 	return 1.0 if state.strength.get(id, false) else float(_rules.weak_height_ratio)
@@ -190,6 +218,8 @@ func _depart_queue(id: int) -> void:
 	var model = PERSON.new()
 	add_child(model)
 	model.setup(Color("b49ac7"), false, queue_models[i].body_top / float(_rules.guest_height), float(_rules.guest_height))
+	model.set_polygonal(polygonal_style)
+	model.set_rich(queue_models[i]._rich)
 	model.position = queue_models[i].position
 	model.reset_physics_interpolation()
 	departures.append({"node": model, "path": [model.position + Vector3(-1.5, 0, 0), Vector3(-2.5, 0, 12.8)]})
@@ -211,7 +241,7 @@ func _cache_furniture() -> void:
 	for i in room.get_node("Furniture").get_child_count():
 		var table: Node3D = room.get_node("Furniture").get_child(i)
 		for part in table.get_children():
-			if not part is MeshInstance3D:
+			if not part is MeshInstance3D or part.material_override is ShaderMaterial:
 				continue
 			var name_text := str(part.name)
 			var key := i * 2 + (1 if name_text.ends_with("Right") else 0)
@@ -277,6 +307,8 @@ func _depart_guest(seat: int, _id: int) -> void:
 	var model = PERSON.new()
 	add_child(model)
 	model.setup(Color("b49ac7"), false, (guests[seat].body_top - 0.48) / float(_rules.guest_height), float(_rules.guest_height))
+	model.set_polygonal(polygonal_style)
+	model.set_rich(guests[seat]._rich)
 	model.position = guests[seat].position
 	model.reset_physics_interpolation()
 	var approach: Vector3 = targets[SEAT_START + seat].position
@@ -419,6 +451,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		player.velocity.y -= 16.0 * delta
 	player.move_and_slide()
+	player_model.update_contact_shadow(player.is_on_floor())
 	player_model.visible = camera_rig.distance_to_player() > 0.70
 	_update_queue(delta)
 	_update_escort(delta)
@@ -507,6 +540,10 @@ func _find_target() -> void:
 			_dropped = id
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F2:
+		set_polygonal_style(not polygonal_style)
+		get_viewport().set_input_as_handled()
+		return
 	if shop != null and shop.visible:
 		if event.is_action_pressed("pause"):
 			_toggle_shop(false)
@@ -623,7 +660,7 @@ func _show_tip(seat: int, percent: int) -> void:
 	_tip_left[seat] = 2.5
 
 func _hand_position() -> Vector3:
-	return player.global_position + player.global_basis * Vector3(0.34, 0.82, -0.30)
+	return player.global_position + player.global_basis * Vector3(0.34, 0.48, -0.32)
 
 func _slot_position(location: String, rack_index: int) -> Vector3:
 	if location == "hand":
