@@ -16,6 +16,8 @@ signal expedition_finished(result: Dictionary)          # M2
 signal resources_changed()
 signal heat_changed(value: float)                       # 0..100
 signal hype_changed(value: float)                       # 0..100
+signal quok_removed(id: String)
+signal state_loaded()                                   # успешная загрузка SaveSystem
 ```
 
 Кто эмитит:
@@ -25,7 +27,10 @@ signal hype_changed(value: float)                       # 0..100
 - `hype_changed` / `heat_changed` — `GameState.set_hype/set_heat`.
 - `quok_captured` — `GameState.add_quok` (см. DECISIONS.md).
 - `enemy_killed`, `expedition_finished` — эмитенты появятся на M2.
-- `remove_quok`, `set_day`, `from_dict` — намеренно молчат (DECISIONS.md).
+- `quok_removed` — `GameState.remove_quok` при фактическом удалении.
+- `state_loaded` — только `SaveSystem` после успешной замены состояния.
+- `set_day`, `from_dict` — намеренно молчат (DECISIONS.md).
+- `day_started` после REPORT видит новый день в фазе PREP.
 
 ## GameState (`autoload/game_state.gd`) — единственный источник правды
 
@@ -41,11 +46,11 @@ get_ingredients() -> Dictionary            # ingredient_id -> int (копия)
 get_fame() -> int
 get_hype() -> float
 get_heat() -> float
-get_quoks() -> Array[QuokData]             # копия массива
+get_quoks() -> Array[QuokData]             # независимые снимки ресурсов
 get_buffs() -> Array                       # заглушка M0, всегда []
 
 # мутаторы (каждый эмитит соответствующий сигнал EventBus)
-add_coins(amount: int) -> void
+add_coins(amount: int) -> void             # только положительное начисление
 spend_coins(amount: int) -> bool           # false, если не хватает
 add_ingredients(id: String, count: int) -> void
 spend_ingredients(id: String, count: int) -> bool
@@ -61,7 +66,8 @@ set_day(d: int) -> void                    # day_started/day_ended — за Phas
 
 # сериализация (для SaveSystem); from_dict — полная замена, без сигналов
 to_dict() -> Dictionary
-from_dict(d: Dictionary) -> void
+from_dict(d: Dictionary) -> void           # некорректный снимок игнорируется
+is_valid_snapshot(d: Dictionary) -> bool
 ```
 
 ## PhaseManager (`autoload/phase_manager.gd`) — конечный автомат дня
@@ -94,7 +100,7 @@ save_game(path: String = "user://save.json") -> bool
 load_game(path: String = "user://save.json") -> bool
 ```
 
-JSON через `GameState.to_dict()/from_dict()`.
+JSON через `GameState.to_dict()/from_dict()`. Некорректный снимок отклоняется без изменения состояния. Сохранение записывается во временный файл перед заменой основного.
 
 ## Balance (`scripts/core/balance.gd`) — статический загрузчик data/balance.json
 

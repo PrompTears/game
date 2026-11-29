@@ -30,3 +30,9 @@ signal heat_changed(value: float)
 
 ## Накал зала изменился, 0..100.
 signal hype_changed(value: float)
+
+## Квок удалён из пула заведения.
+signal quok_removed(id: String)
+
+## Полный снимок успешно загружен из сохранения.
+signal state_loaded()
